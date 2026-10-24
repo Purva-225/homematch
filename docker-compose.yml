@@ -1,0 +1,17 @@
+# Local production-like stack: MySQL 8 + the app.   docker compose up --build   ->  http://localhost:8000
+services:
+  db:
+    image: mysql:8.4
+    environment: {MYSQL_DATABASE: homematch, MYSQL_USER: hm, MYSQL_PASSWORD: hm, MYSQL_ROOT_PASSWORD: root}
+    command: --character-set-server=utf8mb4 --transaction-isolation=READ-COMMITTED --max-connections=300
+    healthcheck: {test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot"], interval: 5s, retries: 20}
+    volumes: [dbdata:/var/lib/mysql]
+  web:
+    build: .
+    depends_on: {db: {condition: service_healthy}}
+    environment:
+      DATABASE_URL: mysql://hm:hm@db:3306/homematch
+      SECRET_KEY: local-dev-secret
+      SEED_DEMO: "1"
+    ports: ["8000:8000"]
+volumes: {dbdata: {}}

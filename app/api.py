@@ -1,0 +1,651 @@
+import re
+import time
+import json
+import urllib.request
+from collections import defaultdict
+from datetime import datetime, timedelta, date
+from functools import wraps
+from flask import Blueprint, jsonify, request, session, current_app
+from sqlalchemy import select, func, or_, and_
+from werkzeug.security import generate_password_hash, check_password_hash
+from .extensions import db
+from .models import (User, WorkerProfile, Booking, Payment, Review, Message, Ticket, Notification, Favorite,
+                     OPEN, PENDING, HOLDING)
+from . import services as sv
+from .ml import models, knn_rank, kmeans_segments, coords, AREAS, SKILLS, km
+
+api = Blueprint("api", __name__, url_prefix="/api")
+PHONE = re.compile(r"(\+?\d[\d\s\-]{8,}\d)")
+_tries = defaultdict(list)
+
+
+# ------------------------------------------------------------------ helpers
+def me():
+    uid = session.get("uid")
+    u = db.session.get(User, uid) if uid else None
+    return u if u and u.active else None
+
+
+def need(*roles):
+    def deco(f):
+        @wraps(f)
+        def w(*a, **k):
+            u = me()
+            if not u:
+                return jsonify(error="Please log in."), 401
+            if roles and u.role not in roles:
+                return jsonify(error="Not allowed for your role."), 403
+            return f(u, *a, **k)
+        return w
+    return deco
+
+
+@api.errorhandler(sv.Conflict)
+def _conflict(e):
+    return jsonify(error=e.msg), e.code
+
+
+@api.errorhandler(ValueError)
+def _bad(e):
+    return jsonify(error="Please check the values you entered."), 400
+
+
+@api.before_request
+def _csrf():
+    if request.method in ("POST", "PATCH", "DELETE", "PUT") and request.headers.get("X-HM") != "1":
+        return jsonify(error="Bad request."), 400
+
+
+def body():
+    return request.get_json(silent=True) or {}
+
+
+def money(n):
+    return f"₹{int(n):,}"
+
+
+def s_user(u):
+    d = dict(id=u.id, role=u.role, name=u.name, email=u.email, phone=u.phone, city=u.city, area=u.area)
+    if u.profile:
+        d["profile"] = s_profile(u.profile)
+    return d
+
+
+def s_profile(p):
+    return dict(skill=p.skill, experience=p.experience, expected_salary=p.expected_salary, shift=p.shift,
+                rating=p.rating, jobs_done=p.jobs_done, verified=p.verified, available=p.available, bio=p.bio,
+                languages=p.languages)
+
+
+def trust(p):
+    return min(100, int(30 * (p.verified == "verified") + 14 * (p.rating or 0) + min(p.jobs_done, 20) + min(p.experience, 10)))
+
+
+def s_worker(w, viewer=None, dist=None, score=None, offer=None):
+    p = w.profile
+    q = sv.queue_length(w.id)
+    d = dict(id=w.id, name=w.name, city=w.city, area=w.area, **s_profile(p), trust=trust(p), queue=q,
+             distance_km=dist, match=score)
+    if offer and dist is not None:
+        d["accept_prob"] = models().accept_prob(offer, p.expected_salary, dist, q, p.rating)
+    if viewer and viewer.role == "customer":
+        d["fav"] = bool(db.session.get(Favorite, (viewer.id, w.id)))
+    return d
+
+
+def s_booking(b, viewer):
+    role = "worker" if viewer.id == b.worker_id else "customer" if viewer.id == b.customer_id else "admin"
+    pay = db.session.execute(select(Payment).where(Payment.booking_id == b.id)).scalar_one_or_none()
+    reviewed = db.session.execute(select(Review.id).where(Review.booking_id == b.id)).first() is not None
+    acts = sv.allowed_actions(b, role)
+    if reviewed and "review" in acts:
+        acts.remove("review")
+    other = b.worker if role == "customer" else b.customer
+    return dict(id=b.id, status=b.status, status_note=b.status_note, skill=b.skill, shift=b.shift,
+                start_date=b.start_date.isoformat(), offered=b.offered_salary, counter=b.counter_salary,
+                final=b.final_salary, note=b.note, created_at=b.created_at.isoformat() + "Z",
+                other=dict(id=other.id, name=other.name, area=other.area, city=other.city,
+                           phone=other.phone if b.status in ("active", "completed") else None),
+                queue_pos=sv.queue_position(b) if role == "worker" else None,
+                actions=acts, reviewed=reviewed,
+                payment=dict(amount=pay.amount, fee=pay.fee, status=pay.status) if pay else None,
+                cust_rating=None)
+
+
+# ------------------------------------------------------------------ public
+@api.get("/meta")
+def meta():
+    return jsonify(areas={c: list(a) for c, a in AREAS.items()}, skills=SKILLS, shifts=["morning", "evening", "fullday"],
+                   demo=bool(current_app.config["SEED_DEMO"]))
+
+
+@api.get("/stats")
+def stats():
+    return jsonify(workers=db.session.scalar(select(func.count()).select_from(WorkerProfile)),
+                   verified=db.session.scalar(select(func.count()).select_from(WorkerProfile).where(WorkerProfile.verified == "verified")),
+                   bookings=db.session.scalar(select(func.count()).select_from(Booking)),
+                   cities=len(AREAS))
+
+
+@api.get("/estimate")
+def estimate():
+    sk, city = request.args.get("skill", "maid"), request.args.get("city", "Pune")
+    exp, rt = int(request.args.get("experience", 3)), float(request.args.get("rating", 4.0))
+    v = models().fair_salary(sk, exp, rt, city)
+    r = int(models().rmse)
+    return jsonify(salary=v, low=v - r, high=v + r)
+
+
+# ------------------------------------------------------------------ auth
+@api.post("/auth/register")
+def register():
+    d = body()
+    email, pw, role = (d.get("email") or "").strip().lower(), d.get("password") or "", d.get("role")
+    if role not in ("customer", "worker"):
+        return jsonify(error="Choose customer or worker."), 400
+    if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email) or len(pw) < 6 or len((d.get("name") or "").strip()) < 2:
+        return jsonify(error="Enter your name, a valid email and a password of 6+ characters."), 400
+    if db.session.scalar(select(User.id).where(User.email == email)):
+        return jsonify(error="This email is already registered. Try logging in."), 409
+    city = d.get("city") if d.get("city") in AREAS else "Pune"
+    area = d.get("area") if d.get("area") in AREAS[city] else next(iter(AREAS[city]))
+    lat, lng = coords(city, area)
+    u = User(role=role, name=d["name"].strip()[:80], email=email, phone=re.sub(r"[^\d+]", "", d.get("phone") or "")[:15],
+             password_hash=generate_password_hash(pw), city=city, area=area, lat=lat, lng=lng)
+    db.session.add(u)
+    db.session.flush()
+    if role == "worker":
+        sk = d.get("skill") if d.get("skill") in SKILLS else "maid"
+        exp = max(0, min(int(d.get("experience") or 0), 40))
+        sal = int(d.get("expected_salary") or models().fair_salary(sk, exp, 4.0, city))
+        db.session.add(WorkerProfile(user_id=u.id, skill=sk, experience=exp, expected_salary=sal,
+                                     shift=d.get("shift") if d.get("shift") in ("morning", "evening", "fullday") else "fullday",
+                                     bio=(d.get("bio") or "")[:300]))
+    db.session.commit()
+    session["uid"] = u.id
+    return jsonify(user=s_user(u))
+
+
+@api.post("/auth/login")
+def login():
+    d = body()
+    email, key = (d.get("email") or "").strip().lower(), f"{request.remote_addr}|{(d.get('email') or '').lower()}"
+    now = time.time()
+    _tries[key] = [t for t in _tries[key] if now - t < 300]
+    if len(_tries[key]) >= 8:
+        return jsonify(error="Too many attempts. Wait a few minutes."), 429
+    u = db.session.scalar(select(User).where(User.email == email))
+    if not u or not u.active or not check_password_hash(u.password_hash, d.get("password") or ""):
+        _tries[key].append(now)
+        return jsonify(error="Wrong email or password."), 401
+    session.clear()
+    session["uid"] = u.id
+    session.permanent = True
+    return jsonify(user=s_user(u))
+
+
+@api.post("/auth/logout")
+def logout():
+    session.clear()
+    return jsonify(ok=True)
+
+
+@api.get("/auth/me")
+def whoami():
+    u = me()
+    return jsonify(user=s_user(u) if u else None)
+
+
+@api.patch("/me")
+@need()
+def update_me(u):
+    d = body()
+    if d.get("name"):
+        u.name = d["name"].strip()[:80]
+    if "phone" in d:
+        u.phone = re.sub(r"[^\d+]", "", d["phone"])[:15]
+    if d.get("city") in AREAS:
+        u.city = d["city"]
+        u.area = d.get("area") if d.get("area") in AREAS[u.city] else next(iter(AREAS[u.city]))
+        u.lat, u.lng = coords(u.city, u.area)
+    db.session.commit()
+    return jsonify(user=s_user(u))
+
+
+@api.post("/me/password")
+@need()
+def change_pw(u):
+    d = body()
+    if not check_password_hash(u.password_hash, d.get("old") or "") or len(d.get("new") or "") < 6:
+        return jsonify(error="Old password is wrong or the new one is shorter than 6 characters."), 400
+    u.password_hash = generate_password_hash(d["new"])
+    db.session.commit()
+    return jsonify(ok=True)
+
+
+# ------------------------------------------------------------------ discovery
+@api.get("/workers")
+@need("customer", "admin")
+def search_workers(u):
+    a = request.args
+    skill, shift = a.get("skill") or "maid", a.get("shift") or None
+    city = a.get("city") if a.get("city") in AREAS else u.city
+    area = a.get("area")
+    xy = coords(city, area) if area in AREAS[city] else (u.lat, u.lng) if u.city == city else coords(city, None)
+    budget = int(a.get("budget") or 0)
+    q = select(User).join(WorkerProfile).where(User.active.is_(True), User.city == city, WorkerProfile.skill == skill)
+    if a.get("verified") == "1":
+        q = q.where(WorkerProfile.verified == "verified")
+    if a.get("available", "1") == "1":
+        q = q.where(WorkerProfile.available.is_(True))
+    if a.get("min_rating"):
+        q = q.where(WorkerProfile.rating >= float(a["min_rating"]))
+    rows = db.session.scalars(q).all()
+    pool = [dict(id=w.id, skill=skill, lat=w.lat, lng=w.lng, expected_salary=w.profile.expected_salary,
+                 rating=w.profile.rating or 3.5, experience=w.profile.experience, shift=w.profile.shift, obj=w) for w in rows]
+    ranked = knn_rank(pool, skill, xy, budget, shift)
+    sort = a.get("sort", "match")
+    out = [s_worker(w["obj"], u, dist, score, budget or None) for score, dist, w in ranked]
+    if sort == "salary":
+        out.sort(key=lambda x: x["expected_salary"])
+    elif sort == "rating":
+        out.sort(key=lambda x: -x["rating"])
+    elif sort == "distance":
+        out.sort(key=lambda x: x["distance_km"])
+    return jsonify(workers=out[:40], total=len(out))
+
+
+@api.get("/workers/<int:wid>")
+@need()
+def worker_detail(u, wid):
+    w = db.session.get(User, wid)
+    if not w or w.role != "worker":
+        return jsonify(error="Worker not found."), 404
+    revs = db.session.scalars(select(Review).where(Review.worker_id == wid).order_by(Review.id.desc()).limit(10)).all()
+    dist = round(km((u.lat, u.lng), (w.lat, w.lng)), 1) if u.lat else None
+    fair = models().fair_salary(w.profile.skill, w.profile.experience, w.profile.rating or 4.0, w.city)
+    return jsonify(worker=s_worker(w, u, dist), fair_salary=fair,
+                   reviews=[dict(stars=r.stars, text=r.text, by=r.customer.name.split()[0], at=r.created_at.date().isoformat()) for r in revs])
+
+
+@api.get("/favorites")
+@need("customer")
+def favs(u):
+    ids = db.session.scalars(select(Favorite.worker_id).where(Favorite.customer_id == u.id)).all()
+    ws = [db.session.get(User, i) for i in ids]
+    return jsonify(workers=[s_worker(w, u, round(km((u.lat, u.lng), (w.lat, w.lng)), 1)) for w in ws if w])
+
+
+@api.post("/favorites/<int:wid>")
+@need("customer")
+def fav_add(u, wid):
+    if not db.session.get(Favorite, (u.id, wid)) and db.session.get(WorkerProfile, wid):
+        db.session.add(Favorite(customer_id=u.id, worker_id=wid))
+        db.session.commit()
+    return jsonify(ok=True)
+
+
+@api.delete("/favorites/<int:wid>")
+@need("customer")
+def fav_del(u, wid):
+    f = db.session.get(Favorite, (u.id, wid))
+    if f:
+        db.session.delete(f)
+        db.session.commit()
+    return jsonify(ok=True)
+
+
+# ------------------------------------------------------------------ bookings
+@api.post("/bookings")
+@need("customer")
+def new_booking(u):
+    bid = sv.create_booking(u, body())
+    b = db.session.get(Booking, bid)
+    return jsonify(booking=s_booking(b, u), your_position=sv.queue_position(b)), 201
+
+
+@api.get("/bookings")
+@need("customer", "worker")
+def my_bookings(u):
+    col = Booking.customer_id if u.role == "customer" else Booking.worker_id
+    rows = db.session.scalars(select(Booking).where(col == u.id).order_by(Booking.id.desc()).limit(200)).all()
+    return jsonify(bookings=[s_booking(b, u) for b in rows])
+
+
+@api.get("/bookings/<int:bid>")
+@need("customer", "worker")
+def one_booking(u, bid):
+    b = db.session.get(Booking, bid)
+    if not b or u.id not in (b.customer_id, b.worker_id):
+        return jsonify(error="Booking not found."), 404
+    return jsonify(booking=s_booking(b, u))
+
+
+@api.post("/bookings/<int:bid>/action")
+@need("customer", "worker")
+def booking_action(u, bid):
+    d = body()
+    sv.act(u, bid, d.get("action", ""), d)
+    return jsonify(booking=s_booking(db.session.get(Booking, bid), u))
+
+
+# ------------------------------------------------------------------ dashboards
+@api.get("/customer/dashboard")
+@need("customer")
+def cust_dash(u):
+    bs = db.session.scalars(select(Booking).where(Booking.customer_id == u.id)).all()
+    held = db.session.scalar(select(func.coalesce(func.sum(Payment.amount), 0)).join(Booking).where(Booking.customer_id == u.id, Payment.status == "held"))
+    todo = [s_booking(b, u) for b in bs if b.status in ("countered", "accepted", "active")][:6]
+    return jsonify(active=sum(b.status == "active" for b in bs), pending=sum(b.status in PENDING for b in bs),
+                   total=len(bs), held=held, todo=todo,
+                   unread=db.session.scalar(select(func.count()).select_from(Notification).where(Notification.user_id == u.id, Notification.read.is_(False))))
+
+
+@api.get("/worker/dashboard")
+@need("worker")
+def work_dash(u):
+    p = u.profile
+    reqs = db.session.scalars(select(Booking).where(Booking.worker_id == u.id, Booking.status.in_(PENDING))
+                              .order_by(Booking.created_at, Booking.id)).all()
+    cur = db.session.scalars(select(Booking).where(Booking.worker_id == u.id, Booking.status.in_(HOLDING))).all()
+    out = []
+    for b in reqs:
+        d = s_booking(b, u)
+        d["accept_note"] = _tie_note(b, u)
+        out.append(d)
+    checks = [("Phone number", bool(u.phone)), ("Short bio", len(p.bio or "") > 15), ("Expected salary set", p.expected_salary > 0),
+              ("ID verified", p.verified == "verified")]
+    return jsonify(profile=s_profile(p), trust=trust(p), requests=out, current=[s_booking(b, u) for b in cur],
+                   checklist=[dict(label=l, done=d) for l, d in checks],
+                   fair_salary=models().fair_salary(p.skill, p.experience, p.rating or 4.0, u.city))
+
+
+def _tie_note(b, w):
+    xy = (w.lat, w.lng)
+    d = round(km(xy, (b.customer.lat, b.customer.lng)), 1) if b.customer.lat else None
+    return f"{d} km away" if d is not None else ""
+
+
+@api.patch("/worker/profile")
+@need("worker")
+def upd_profile(u):
+    d, p = body(), u.profile
+    if d.get("bio") is not None:
+        p.bio = d["bio"][:300]
+    if d.get("expected_salary"):
+        p.expected_salary = max(1000, int(d["expected_salary"]))
+    if d.get("shift") in ("morning", "evening", "fullday"):
+        p.shift = d["shift"]
+    if d.get("languages") is not None:
+        p.languages = d["languages"][:80]
+    if d.get("experience") is not None:
+        p.experience = max(0, min(int(d["experience"]), 40))
+    if d.get("phone") is not None:
+        u.phone = re.sub(r"[^\d+]", "", d["phone"])[:15]
+    db.session.commit()
+    return jsonify(user=s_user(u))
+
+
+@api.post("/worker/availability")
+@need("worker")
+def avail(u):
+    u.profile.available = bool(body().get("available"))
+    db.session.commit()
+    return jsonify(available=u.profile.available)
+
+
+@api.post("/worker/verification")
+@need("worker")
+def verify_req(u):
+    if u.profile.verified in ("none", "rejected"):
+        u.profile.verified = "pending"
+        db.session.commit()
+    return jsonify(verified=u.profile.verified)
+
+
+@api.get("/worker/earnings")
+@need("worker")
+def earnings(u):
+    rows = db.session.execute(select(Payment, Booking).join(Booking).where(Booking.worker_id == u.id).order_by(Payment.id.desc())).all()
+    rel = sum(p.amount - p.fee for p, _ in rows if p.status == "released")
+    held = sum(p.amount - p.fee for p, _ in rows if p.status == "held")
+    return jsonify(wallet=rel, held=held, items=[dict(booking=b.id, customer=b.customer.name, amount=p.amount, fee=p.fee,
+                                                   net=p.amount - p.fee, status=p.status, at=p.created_at.date().isoformat()) for p, b in rows])
+
+
+@api.get("/payments")
+@need("customer")
+def my_payments(u):
+    rows = db.session.execute(select(Payment, Booking).join(Booking).where(Booking.customer_id == u.id).order_by(Payment.id.desc())).all()
+    return jsonify(items=[dict(booking=b.id, worker=b.worker.name, amount=p.amount, fee=p.fee, status=p.status,
+                               at=p.created_at.date().isoformat()) for p, b in rows],
+                   held=sum(p.amount for p, _ in rows if p.status == "held"),
+                   released=sum(p.amount for p, _ in rows if p.status == "released"))
+
+
+# ------------------------------------------------------------------ messages / notifications
+def _has_link(a, b):
+    return db.session.scalar(select(func.count()).select_from(Booking).where(
+        or_(and_(Booking.customer_id == a, Booking.worker_id == b), and_(Booking.customer_id == b, Booking.worker_id == a)))) > 0
+
+
+@api.get("/messages/conversations")
+@need("customer", "worker")
+def convs(u):
+    col, oth = (Booking.customer_id, Booking.worker_id) if u.role == "customer" else (Booking.worker_id, Booking.customer_id)
+    ids = db.session.scalars(select(oth).where(col == u.id).distinct()).all()
+    out = []
+    for i in ids:
+        o = db.session.get(User, i)
+        last = db.session.scalars(select(Message).where(or_(and_(Message.sender_id == u.id, Message.receiver_id == i),
+                                                            and_(Message.sender_id == i, Message.receiver_id == u.id))).order_by(Message.id.desc()).limit(1)).first()
+        out.append(dict(id=i, name=o.name, last=last.text if last else "", at=last.created_at.isoformat() + "Z" if last else ""))
+    out.sort(key=lambda x: x["at"], reverse=True)
+    return jsonify(conversations=out)
+
+
+@api.get("/messages/with/<int:oid>")
+@need("customer", "worker")
+def thread(u, oid):
+    after = int(request.args.get("after") or 0)
+    ms = db.session.scalars(select(Message).where(Message.id > after, or_(and_(Message.sender_id == u.id, Message.receiver_id == oid),
+                                                  and_(Message.sender_id == oid, Message.receiver_id == u.id))).order_by(Message.id)).all()
+    o = db.session.get(User, oid)
+    return jsonify(other=dict(id=oid, name=o.name if o else "?"), messages=[dict(id=m.id, mine=m.sender_id == u.id, text=m.text, at=m.created_at.isoformat() + "Z") for m in ms])
+
+
+@api.post("/messages/with/<int:oid>")
+@need("customer", "worker")
+def send(u, oid):
+    t = (body().get("text") or "").strip()[:500]
+    if not t or not db.session.get(User, oid) or not _has_link(u.id, oid):
+        return jsonify(error="You can message someone once you have a booking request with them."), 403
+    t = PHONE.sub("[phone hidden until booking is active]", t)
+    db.session.add(Message(sender_id=u.id, receiver_id=oid, text=t))
+    sv.notify(oid, f"New message from {u.name}", f"#/messages/{u.id}")
+    db.session.commit()
+    return jsonify(ok=True)
+
+
+@api.get("/notifications")
+@need()
+def notes(u):
+    rows = db.session.scalars(select(Notification).where(Notification.user_id == u.id).order_by(Notification.id.desc()).limit(30)).all()
+    return jsonify(items=[dict(id=n.id, text=n.text, link=n.link, read=n.read, at=n.created_at.isoformat() + "Z") for n in rows],
+                   unread=sum(not n.read for n in rows))
+
+
+@api.post("/notifications/read")
+@need()
+def notes_read(u):
+    db.session.execute(Notification.__table__.update().where(Notification.user_id == u.id).values(read=True))
+    db.session.commit()
+    return jsonify(ok=True)
+
+
+# ------------------------------------------------------------------ support
+@api.get("/tickets")
+@need("customer", "worker")
+def my_tickets(u):
+    rows = db.session.scalars(select(Ticket).where(Ticket.user_id == u.id).order_by(Ticket.id.desc())).all()
+    return jsonify(items=[s_ticket(t) for t in rows])
+
+
+def s_ticket(t):
+    return dict(id=t.id, kind=t.kind, subject=t.subject, body=t.body, status=t.status, resolution=t.resolution,
+                at=t.created_at.isoformat() + "Z", user=t.user.name, booking=t.booking_id)
+
+
+@api.post("/tickets")
+@need("customer", "worker")
+def new_ticket(u):
+    d = body()
+    if len((d.get("subject") or "").strip()) < 4:
+        return jsonify(error="Write a short subject."), 400
+    t = Ticket(user_id=u.id, kind=d.get("kind") if d.get("kind") in ("help", "payment") else "help",
+               subject=d["subject"].strip()[:120], body=(d.get("body") or "")[:600])
+    db.session.add(t)
+    db.session.commit()
+    return jsonify(ticket=s_ticket(t)), 201
+
+
+@api.post("/sos")
+@need("customer", "worker")
+def sos(u):
+    t = Ticket(user_id=u.id, kind="sos", subject=f"SOS from {u.name}", body=f"{u.area}, {u.city} · phone {u.phone or 'n/a'} · {(body().get('note') or '')[:300]}")
+    db.session.add(t)
+    db.session.commit()
+    return jsonify(ok=True, message="Support is alerted. If you are in danger, call 112 now.")
+
+
+# ------------------------------------------------------------------ assistant
+RULES = [
+    (r"salary|pay|rate|kitna|cost|price", "salary"), (r"escrow|safe|refund|money|payment|paisa", "money"),
+    (r"queue|same time|first|who gets|tie", "queue"), (r"verify|verified|id\b", "verify"),
+]
+
+
+@api.post("/assistant")
+@need()
+def assistant(u):
+    q = (body().get("message") or "").strip()[:400]
+    if not q:
+        return jsonify(reply="Ask me anything about salaries, bookings or payments.")
+    text = None
+    kind = next((k for r, k in RULES if re.search(r, q, re.I)), "help")
+    if kind == "salary":
+        sk = next((s for s in SKILLS if s in q.lower()), (u.profile.skill if u.profile else "maid"))
+        v = models().fair_salary(sk, 4, 4.0, u.city)
+        text = f"In {u.city}, a {sk} with ~4 years experience and 4★ rating typically earns about ₹{v:,}/month (model error ±₹{int(models().rmse)}). Use Find → 'Fair salary' to adjust for experience."
+    elif kind == "money":
+        text = "Your money is held safely (escrow) when you pay. It is released to the worker only after you confirm the work is done. If something goes wrong, report an issue and support refunds or splits it. Platform fee is 2%."
+    elif kind == "queue":
+        text = f"If many customers request the same worker, they form a first-come queue (earliest request first). The worker picks one; the first accepted request takes the shift and others are auto-closed with a message. The database locks each worker row so two people can never win the same shift."
+    elif kind == "verify":
+        text = "Workers upload ID in the profile, admin reviews it, and a ✔ Verified badge raises trust score and bookings."
+    key = current_app.config["GEMINI_API_KEY"]
+    if key:
+        try:
+            ctx = text or "General platform help."
+            payload = {"contents": [{"parts": [{"text": f"You are HomeMatch support for an Indian domestic-worker platform. Answer in short simple Hinglish. Facts you may use: {ctx}\nUser: {q}"}]}]}
+            req = urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models/{current_app.config['GEMINI_MODEL']}:generateContent?key={key}",
+                                         json.dumps(payload).encode(), {"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=8) as r:
+                text = json.load(r)["candidates"][0]["content"]["parts"][0]["text"].strip()
+        except Exception:
+            pass
+    return jsonify(reply=text or "I can help with salary estimates, how payments are protected, how requests are queued, and verification. Try: 'cook ki salary kitni honi chahiye?'")
+
+
+# ------------------------------------------------------------------ admin
+@api.get("/admin/overview")
+@need("admin")
+def adm_over(u):
+    cnt = lambda m, *w: db.session.scalar(select(func.count()).select_from(m).where(*w))
+    ws = db.session.scalars(select(WorkerProfile)).all()
+    labels, names = kmeans_segments([(w.expected_salary, w.rating or 3.5, w.experience) for w in ws])
+    seg = [dict(name=n, count=labels.count(i), avg=int(sum(w.expected_salary for w, l in zip(ws, labels) if l == i) / max(1, labels.count(i)))) for i, n in enumerate(names)]
+    by = dict(db.session.execute(select(Booking.status, func.count()).group_by(Booking.status)).all())
+    skills = [dict(skill=s, n=n, avg=int(a)) for s, n, a in db.session.execute(select(WorkerProfile.skill, func.count(), func.avg(WorkerProfile.expected_salary)).group_by(WorkerProfile.skill))]
+    return jsonify(users=cnt(User), workers=len(ws), customers=cnt(User, User.role == "customer"),
+                   pending_verif=cnt(WorkerProfile, WorkerProfile.verified == "pending"), open_tickets=cnt(Ticket, Ticket.status == "open"),
+                   bookings=by, segments=seg, skills=skills,
+                   gmv=db.session.scalar(select(func.coalesce(func.sum(Payment.amount), 0)).where(Payment.status == "released")),
+                   fees=db.session.scalar(select(func.coalesce(func.sum(Payment.fee), 0)).where(Payment.status == "released")))
+
+
+@api.get("/admin/verifications")
+@need("admin")
+def adm_verif(u):
+    rows = db.session.scalars(select(User).join(WorkerProfile).where(WorkerProfile.verified == "pending")).all()
+    return jsonify(items=[dict(id=w.id, name=w.name, skill=w.profile.skill, city=w.city, area=w.area, experience=w.profile.experience) for w in rows])
+
+
+@api.post("/admin/verifications/<int:wid>")
+@need("admin")
+def adm_verif_do(u, wid):
+    p = db.session.get(WorkerProfile, wid)
+    if not p:
+        return jsonify(error="Not found."), 404
+    p.verified = "verified" if body().get("approve") else "rejected"
+    sv.notify(wid, "Your ID verification was " + ("approved ✔" if p.verified == "verified" else "rejected. Please re-apply."), "#/profile")
+    db.session.commit()
+    return jsonify(verified=p.verified)
+
+
+@api.get("/admin/tickets")
+@need("admin")
+def adm_tix(u):
+    rows = db.session.scalars(select(Ticket).order_by(Ticket.status.desc(), Ticket.id.desc()).limit(100)).all()
+    return jsonify(items=[s_ticket(t) for t in rows])
+
+
+@api.post("/admin/tickets/<int:tid>/resolve")
+@need("admin")
+def adm_resolve(u, tid):
+    d = body()
+    t = db.session.get(Ticket, tid)
+    if not t or t.status != "open":
+        return jsonify(error="Ticket not found or already resolved."), 404
+    outcome = d.get("outcome", "none")
+    if t.booking_id and outcome in ("refund", "release"):
+        def tx():
+            wid = sv._peek_worker(t.booking_id)
+            sv._lock_worker(wid)
+            b = sv._lock_booking(t.booking_id)
+            pay = db.session.scalar(select(Payment).where(Payment.booking_id == b.id))
+            if b.status == "disputed" and pay and pay.status == "held":
+                pay.status = "refunded" if outcome == "refund" else "released"
+                pay.settled_at = datetime.utcnow()
+                b.status = "cancelled" if outcome == "refund" else "completed"
+                sv._set_keys(b)
+                sv.notify(b.customer_id, f"Support decision on booking #{b.id}: {outcome}.", f"#/bookings/{b.id}")
+                sv.notify(b.worker_id, f"Support decision on booking #{b.id}: {outcome}.", f"#/bookings/{b.id}")
+            t.status, t.resolution = "resolved", (d.get("note") or outcome)[:300]
+            sv.notify(t.user_id, f"Your ticket '{t.subject}' was resolved.", "#/support")
+        sv.run_tx(tx)
+    else:
+        t.status, t.resolution = "resolved", (d.get("note") or "Resolved")[:300]
+        sv.notify(t.user_id, f"Your ticket '{t.subject}' was resolved.", "#/support")
+        db.session.commit()
+    return jsonify(ok=True)
+
+
+@api.get("/admin/users")
+@need("admin")
+def adm_users(u):
+    q = (request.args.get("q") or "").lower()
+    rows = db.session.scalars(select(User).where(User.role != "admin").order_by(User.id.desc()).limit(300)).all()
+    return jsonify(items=[dict(id=x.id, name=x.name, email=x.email, role=x.role, city=x.city, active=x.active) for x in rows
+                          if q in x.name.lower() or q in x.email.lower()][:80])
+
+
+@api.post("/admin/users/<int:uid>/toggle")
+@need("admin")
+def adm_toggle(u, uid):
+    x = db.session.get(User, uid)
+    if not x or x.role == "admin":
+        return jsonify(error="Not allowed."), 400
+    x.active = not x.active
+    db.session.commit()
+    return jsonify(active=x.active)

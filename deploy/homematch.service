@@ -1,0 +1,14 @@
+[Unit]
+Description=HomeMatch (gunicorn)
+After=network.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/srv/homematch
+EnvironmentFile=/srv/homematch/.env
+ExecStart=/srv/homematch/.venv/bin/gunicorn --config gunicorn.conf.py wsgi:app
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

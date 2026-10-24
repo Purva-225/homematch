@@ -1,0 +1,96 @@
+export function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2).toLowerCase(), v);
+    else if (k === "class") el.className = v;
+    else if (k === "value" || k === "checked" || k === "disabled" || k === "selected") el[k] = v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  const add = (c) => {
+    if (c == null || c === false) return;
+    if (Array.isArray(c)) c.forEach(add);
+    else el.append(c.nodeType ? c : document.createTextNode(String(c)));
+  };
+  kids.forEach(add);
+  return el;
+}
+
+const P = {
+  home: "M3 11 12 3l9 8v10h-6v-6H9v6H3z", search: "M10 3a7 7 0 1 0 4.2 12.6l5.1 5.1 1.4-1.4-5.1-5.1A7 7 0 0 0 10 3zm0 2a5 5 0 1 1 0 10 5 5 0 0 1 0-10z",
+  cal: "M7 2v2H4v18h16V4h-3V2h-2v2H9V2zM6 9h12v11H6z", chat: "M3 4h18v13H8l-5 4z", wallet: "M3 6h16v3h2v10H3zm2 3v8h14v-4h-4v-2h4V8H5z",
+  help: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1 15v-2h2v2zm3-6c-1 1-2 1.3-2 3h-2c0-2.5 1.4-3 2.2-3.8.6-.7.4-1.7-.7-1.7-.8 0-1.5.5-1.5 1.5H8c0-2 1.6-3.5 3.8-3.5 3 0 4.200 2.700 2.200 4.500z",
+  user: "M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10zm0 2c-5 0-9 2.500-9 6v2h18v-2c0-3.500-4-6-9-6z", bell: "M12 22a2.500 2.500 0 0 0 2.500-2.500h-5A2.500 2.500 0 0 0 12 22zm7-6V11a7 7 0 0 0-5-6.700V3a2 2 0 0 0-4 0v1.300A7 7 0 0 0 5 11v5l-2 2v1h18v-1z",
+  moon: "M20 14.500A8 8 0 0 1 9.500 4 8.500 8.500 0 1 0 20 14.500z", heart: "M12 21s-8-5.200-8-11a4.500 4.500 0 0 1 8-2.800A4.500 4.500 0 0 1 20 10c0 5.800-8 11-8 11z",
+  star: "m12 2 3 6.500 7 .8-5.200 4.800 1.500 7L12 17.500 5.700 21l1.500-7L2 9.300l7-.8z", check: "M9 16.200 4.800 12l-1.400 1.400L9 19 21 7l-1.400-1.400z",
+  shield: "M12 2 4 5v6c0 5 3.400 9.500 8 11 4.600-1.500 8-6 8-11V5z", pin: "M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7zm0 9.500A2.500 2.500 0 1 1 12 6a2.500 2.500 0 0 1 0 5.500z",
+  out: "M10 3H4v18h6v-2H6V5h4zm6 4-1.400 1.400L17.200 11H9v2h8.200l-2.600 2.600L16 17l5-5z", plus: "M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z", grid: "M3 3h8v8H3zm10 0h8v8h-8zM3 13h8v8H3zm10 0h8v8h-8z",
+  users: "M16 11a4 4 0 1 0-4-4 4 4 0 0 0 4 4zM8 12a3.500 3.500 0 1 0-3.500-3.500A3.500 3.500 0 0 0 8 12zm8 2c-3 0-8 1.500-8 4v2h16v-2c0-2.500-5-4-8-4zM8 14c-.3 0-.6 0-1 .1C5 14.500 1 15.700 1 18v2h5v-2c0-1.500.8-2.800 2-3.800z",
+  ticket: "M3 7h18v4a2 2 0 0 0 0 4v4H3v-4a2 2 0 0 0 0-4z", send: "M2 21 23 12 2 3v7l15 2-15 2z", x: "M6 6l12 12M18 6 6 18",
+};
+export function icon(name) {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("aria-hidden", "true");
+  const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  p.setAttribute("d", P[name] || P.help);
+  if (name === "x") { p.setAttribute("fill", "none"); p.setAttribute("stroke", "currentColor"); p.setAttribute("stroke-width", "2"); }
+  else p.setAttribute("fill", "currentColor");
+  s.append(p); return s;
+}
+
+export const brandGlyph = () => {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("viewBox", "0 0 32 32"); s.setAttribute("aria-hidden", "true");
+  s.innerHTML = '<rect width="32" height="32" rx="8" fill="#f2a900"/><path d="M7 16 16 8l9 8v9h-6v-6h-6v6H7z" fill="#12343b"/>';
+  return s;
+};
+
+export const money = (n) => "₹" + Number(n || 0).toLocaleString("en-IN");
+export const cap = (s) => (s || "").charAt(0).toUpperCase() + (s || "").slice(1);
+export function ago(iso) {
+  const s = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (s < 60) return "just now"; if (s < 3600) return Math.floor(s / 60) + " min ago";
+  if (s < 86400) return Math.floor(s / 3600) + " h ago"; return Math.floor(s / 86400) + " d ago";
+}
+export const initials = (n) => (n || "?").split(" ").map((x) => x[0]).slice(0, 2).join("").toUpperCase();
+export const stars = (r) => (r ? "★ " + Number(r).toFixed(1) : "New");
+export const SKILL_ICON = { maid: "🧹", cook: "🍳", cleaner: "🧽", babysitter: "🧸", driver: "🚗" };
+const STATUS = { requested: ["Waiting for reply", "warn"], countered: ["Counter offer", "info"], accepted: ["Accepted · pay to confirm", "info"],
+  active: ["Active", "ok"], completed: ["Completed", "ok"], declined: ["Declined", "bad"], cancelled: ["Cancelled", "bad"], disputed: ["Under review", "bad"] };
+export const statusBadge = (s) => h("span", { class: "badge " + (STATUS[s]?.[1] || "") }, STATUS[s]?.[0] || s);
+
+export function toast(msg, err = false) {
+  let box = document.querySelector(".toasts");
+  if (!box) { box = h("div", { class: "toasts", role: "status", "aria-live": "polite" }); document.body.append(box); }
+  const t = h("div", { class: "toast" + (err ? " err" : "") }, msg);
+  box.append(t); setTimeout(() => t.remove(), 3800);
+}
+
+/** modal(title, bodyNode, [{label, cls, run: async (close)=>{}}], {drawer}) */
+export function modal(title, body, actions = [], opts = {}) {
+  const d = h("dialog", { class: opts.drawer ? "drawer" : "", "aria-label": title });
+  const close = () => { d.close(); d.remove(); };
+  const foot = h("div", { class: "row", style: "justify-content:flex-end" }, actions.map((a) => {
+    const b = h("button", { class: "btn " + (a.cls || ""), type: "button", onClick: async () => {
+      b.disabled = true;
+      try { const keep = await a.run?.(close); if (keep !== false) close(); } catch (e) { toast(e.message, true); }
+      b.disabled = false;
+    } }, a.label);
+    return b;
+  }));
+  d.append(h("div", { class: "dlg" },
+    h("header", null, h("h2", { style: "margin:0" }, title), h("button", { class: "ib", style: "background:var(--line);color:var(--ink)", "aria-label": "Close", onClick: close }, icon("x"))),
+    body, actions.length ? foot : null));
+  d.addEventListener("cancel", () => setTimeout(() => d.remove()));
+  document.body.append(d); d.showModal();
+  return { close, el: d };
+}
+
+export function field(label, input) { return h("label", null, label, input); }
+export function select(opts, value, props = {}) {
+  return h("select", props, opts.map((o) => { const [v, t] = Array.isArray(o) ? o : [o, cap(o)]; return h("option", { value: v, selected: v === value }, t); }));
+}
+export function empty(title, text, action) { return h("div", { class: "empty" }, h("b", null, title), text, action ? h("div", { style: "margin-top:1rem" }, action) : null); }
+export function figure(v, label) { return h("div", { class: "card flat" }, h("div", { class: "figure" }, v, h("small", { class: "muted" }, label))); }
+export function bar(pct, cls = "") { return h("div", { class: "bar " + cls }, h("i", { style: `width:${Math.max(2, Math.min(100, pct))}%` })); }
+export const skeleton = (n = 3) => h("div", { class: "grid g3" }, Array.from({ length: n }, () => h("div", { class: "skel" })));
