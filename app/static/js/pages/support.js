@@ -17,7 +17,7 @@ export async function support({ refresh, user }) {
   const { items } = await get("/tickets");
   const subj = h("input", { placeholder: "Short subject", maxlength: 120 }), bodyT = h("textarea", { placeholder: "Tell us what happened", maxlength: 600 });
   const kind = select([["help", "General help"], ["payment", "Payment question"]], "help");
-  return h("div", { class: "stack" }, h("h1", { style: "font-size:2rem" }, "Help & support"),
+  return h("div", { class: "stack" }, h("h1", { class: "page-title" }, "Help & support"),
     h("button", { class: "sos", onClick: () => modal("Send an SOS?", h("p", null, "We alert our team with your area and phone. If you are in danger, call 112 right now."), [{ label: "Send SOS", cls: "clay", run: async () => { const r = await post("/sos", {}); toast(r.message); refresh(); } }]) }, "🚨 SOS — I need urgent help"),
     h("div", { class: "grid g2" },
       h("section", { class: "card stack" }, h("h2", null, "Ask support"), field("Topic", kind), field("Subject", subj), field("Details", bodyT),

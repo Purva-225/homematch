@@ -12,7 +12,7 @@ export async function messages({ args }) {
   const thread = h("div", { class: "thread card flat" });
   if (!active) thread.append(empty("Select a conversation", "Phone numbers shared in chat are hidden until the booking is active."));
   else await openThread(thread, active);
-  return h("div", { class: "stack" }, h("h1", { style: "font-size:2rem" }, "Messages"), h("div", { class: "chat" + (active ? " open" : "") }, convs, thread));
+  return h("div", { class: "stack" }, h("h1", { class: "page-title" }, "Messages"), h("div", { class: "chat" + (active ? " open" : "") }, convs, thread));
 }
 
 async function openThread(box, id) {

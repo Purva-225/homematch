@@ -86,6 +86,8 @@ def s_worker(w, viewer=None, dist=None, score=None, offer=None):
     q = sv.queue_length(w.id)
     d = dict(id=w.id, name=w.name, city=w.city, area=w.area, **s_profile(p), trust=trust(p), queue=q,
              distance_km=dist, match=score)
+    if viewer and viewer.role in ("customer", "admin"):
+        d["lat"], d["lng"] = round(w.lat, 3), round(w.lng, 3)      # approximate (area level), used for the map
     if offer and dist is not None:
         d["accept_prob"] = models().accept_prob(offer, p.expected_salary, dist, q, p.rating)
     if viewer and viewer.role == "customer":
@@ -116,7 +118,7 @@ def s_booking(b, viewer):
 @api.get("/meta")
 def meta():
     return jsonify(areas={c: list(a) for c, a in AREAS.items()}, skills=SKILLS, shifts=["morning", "evening", "fullday"],
-                   demo=bool(current_app.config["SEED_DEMO"]))
+                   demo=False)
 
 
 @api.get("/stats")
@@ -252,7 +254,7 @@ def search_workers(u):
         out.sort(key=lambda x: -x["rating"])
     elif sort == "distance":
         out.sort(key=lambda x: x["distance_km"])
-    return jsonify(workers=out[:40], total=len(out))
+    return jsonify(workers=out[:60], total=len(out), center=dict(lat=xy[0], lng=xy[1]))
 
 
 @api.get("/workers/<int:wid>")
@@ -264,7 +266,9 @@ def worker_detail(u, wid):
     revs = db.session.scalars(select(Review).where(Review.worker_id == wid).order_by(Review.id.desc()).limit(10)).all()
     dist = round(km((u.lat, u.lng), (w.lat, w.lng)), 1) if u.lat else None
     fair = models().fair_salary(w.profile.skill, w.profile.experience, w.profile.rating or 4.0, w.city)
-    return jsonify(worker=s_worker(w, u, dist), fair_salary=fair,
+    br = dict(db.session.execute(select(Review.stars, func.count()).where(Review.worker_id == wid).group_by(Review.stars)).all())
+    return jsonify(worker=s_worker(w, u, dist), fair_salary=fair, member_since=w.created_at.date().isoformat(),
+                   breakdown={str(i): br.get(i, 0) for i in range(1, 6)}, review_count=sum(br.values()),
                    reviews=[dict(stars=r.stars, text=r.text, by=r.customer.name.split()[0], at=r.created_at.date().isoformat()) for r in revs])
 
 
@@ -547,17 +551,31 @@ def assistant(u):
     if key:
         try:
             ctx = text or "General platform help."
-            payload = {"contents": [{"parts": [{"text": f"You are HomeMatch support for an Indian domestic-worker platform. Answer in short simple Hinglish. Facts you may use: {ctx}\nUser: {q}"}]}]}
+            payload = {"contents": [{"parts": [{"text": f"You are HomeMatch support for an Indian domestic-worker platform. Answer in short, simple English only. Facts you may use: {ctx}\nUser: {q}"}]}]}
             req = urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models/{current_app.config['GEMINI_MODEL']}:generateContent?key={key}",
                                          json.dumps(payload).encode(), {"Content-Type": "application/json"})
             with urllib.request.urlopen(req, timeout=8) as r:
                 text = json.load(r)["candidates"][0]["content"]["parts"][0]["text"].strip()
         except Exception:
             pass
-    return jsonify(reply=text or "I can help with salary estimates, how payments are protected, how requests are queued, and verification. Try: 'cook ki salary kitni honi chahiye?'")
+    return jsonify(reply=text or "I can help with salary estimates, how payments are protected, how requests are queued, and verification. Try: 'What salary should I pay a cook?'")
 
 
 # ------------------------------------------------------------------ admin
+def _recent_activity():
+    ev = []
+    for x in db.session.scalars(select(User).where(User.role != "admin").order_by(User.id.desc()).limit(4)):
+        ev.append(dict(text=f"New {x.role} registered", sub=x.name, at=x.created_at))
+    for b in db.session.scalars(select(Booking).order_by(Booking.id.desc()).limit(4)):
+        ev.append(dict(text=f"Booking {b.status}", sub=f"{b.customer.name} and {b.worker.name}", at=b.updated_at or b.created_at))
+    for t in db.session.scalars(select(Ticket).order_by(Ticket.id.desc()).limit(3)):
+        ev.append(dict(text=f"Ticket {t.status}: {t.kind}", sub=t.subject, at=t.created_at))
+    for r in db.session.scalars(select(Review).order_by(Review.id.desc()).limit(3)):
+        ev.append(dict(text=f"Review submitted ({r.stars} stars)", sub=r.customer.name if r.customer else "", at=r.created_at))
+    ev.sort(key=lambda e: e["at"], reverse=True)
+    return [dict(text=e["text"], sub=e["sub"], at=e["at"].isoformat() + "Z") for e in ev[:7]]
+
+
 @api.get("/admin/overview")
 @need("admin")
 def adm_over(u):
@@ -570,6 +588,8 @@ def adm_over(u):
     return jsonify(users=cnt(User), workers=len(ws), customers=cnt(User, User.role == "customer"),
                    pending_verif=cnt(WorkerProfile, WorkerProfile.verified == "pending"), open_tickets=cnt(Ticket, Ticket.status == "open"),
                    bookings=by, segments=seg, skills=skills,
+                   verif=dict(db.session.execute(select(WorkerProfile.verified, func.count()).group_by(WorkerProfile.verified)).all()),
+                   recent=_recent_activity(),
                    gmv=db.session.scalar(select(func.coalesce(func.sum(Payment.amount), 0)).where(Payment.status == "released")),
                    fees=db.session.scalar(select(func.coalesce(func.sum(Payment.fee), 0)).where(Payment.status == "released")))
 

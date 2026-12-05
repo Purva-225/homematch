@@ -70,5 +70,5 @@ export async function bookings({ args, refresh }) {
   const hit = all.find((b) => b.id === focus); if (hit && !OPEN.includes(hit.status)) tab = "past";
   draw();
   if (focus) setTimeout(() => document.getElementById("b" + focus)?.scrollIntoView({ block: "center" }), 60);
-  return h("div", { class: "stack" }, h("h1", { style: "font-size:2rem" }, S.user.role === "worker" ? "Jobs" : "Bookings"), tabs, list);
+  return h("div", { class: "stack" }, h("h1", { class: "page-title" }, S.user.role === "worker" ? "Jobs" : "Bookings"), tabs, list);
 }

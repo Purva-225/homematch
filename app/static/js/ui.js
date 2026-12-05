@@ -26,6 +26,9 @@ const P = {
   shield: "M12 2 4 5v6c0 5 3.400 9.500 8 11 4.600-1.500 8-6 8-11V5z", pin: "M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7zm0 9.500A2.500 2.500 0 1 1 12 6a2.500 2.500 0 0 1 0 5.500z",
   out: "M10 3H4v18h6v-2H6V5h4zm6 4-1.400 1.400L17.200 11H9v2h8.200l-2.600 2.600L16 17l5-5z", plus: "M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z", grid: "M3 3h8v8H3zm10 0h8v8h-8zM3 13h8v8H3zm10 0h8v8h-8z",
   users: "M16 11a4 4 0 1 0-4-4 4 4 0 0 0 4 4zM8 12a3.500 3.500 0 1 0-3.500-3.500A3.500 3.500 0 0 0 8 12zm8 2c-3 0-8 1.500-8 4v2h16v-2c0-2.500-5-4-8-4zM8 14c-.3 0-.6 0-1 .1C5 14.500 1 15.700 1 18v2h5v-2c0-1.500.8-2.800 2-3.800z",
+  spark: "M12 2l2.500 7.500L22 12l-7.500 2.500L12 22l-2.500-7.500L2 12l7.500-2.500z", clock: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 5v5.400l4 2.400-.800 1.300L11 13V7z",
+  lock: "M17 9V7a5 5 0 0 0-10 0v2H5v13h14V9zm-8-2a3 3 0 0 1 6 0v2H9z", map: "M9 3 3 5v16l6-2 6 2 6-2V3l-6 2zm0 2.200 6 2v11.600l-6-2z", list: "M4 6h16v2H4zm0 5h16v2H4zm0 5h16v2H4z",
+  filter: "M3 5h18l-7 8v6l-4-2v-4z", arrow: "M5 11h11.200l-4.600-4.600L13 5l7 7-7 7-1.400-1.400 4.600-4.600H5z", rupee: "M7 4h11v2h-3.200c.7.700 1.100 1.600 1.200 2.600H18v2h-2c-.4 2.600-2.300 4-5.200 4H9.600L16 21h-3L7 14v-2h3.800c1.700 0 2.800-.8 3.100-2H7V8h6.700C13.300 6.800 12.400 6 10.800 6H7z",
   ticket: "M3 7h18v4a2 2 0 0 0 0 4v4H3v-4a2 2 0 0 0 0-4z", send: "M2 21 23 12 2 3v7l15 2-15 2z", x: "M6 6l12 12M18 6 6 18",
 };
 export function icon(name) {
@@ -41,7 +44,7 @@ export function icon(name) {
 export const brandGlyph = () => {
   const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   s.setAttribute("viewBox", "0 0 32 32"); s.setAttribute("aria-hidden", "true");
-  s.innerHTML = '<rect width="32" height="32" rx="8" fill="#f2a900"/><path d="M7 16 16 8l9 8v9h-6v-6h-6v6H7z" fill="#12343b"/>';
+  s.innerHTML = '<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff2e93"/><stop offset="1" stop-color="#7c5cff"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#bg)"/><path d="M7 16 16 8l9 8v9h-6v-6h-6v6H7z" fill="#fff"/><path d="M16 15.200c-1.400-1.600-3.600-.300-2.600 1.400.5.900 2.600 2.300 2.600 2.300s2.100-1.400 2.600-2.300c1-1.700-1.200-3-2.600-1.400z" fill="#ff2e93"/>';
   return s;
 };
 
@@ -68,7 +71,7 @@ export function toast(msg, err = false) {
 
 /** modal(title, bodyNode, [{label, cls, run: async (close)=>{}}], {drawer}) */
 export function modal(title, body, actions = [], opts = {}) {
-  const d = h("dialog", { class: opts.drawer ? "drawer" : "", "aria-label": title });
+  const d = h("dialog", { class: opts.drawer ? "drawer" : opts.wide ? "wide" : "", "aria-label": title || "Dialog" });
   const close = () => { d.close(); d.remove(); };
   const foot = h("div", { class: "row", style: "justify-content:flex-end" }, actions.map((a) => {
     const b = h("button", { class: "btn " + (a.cls || ""), type: "button", onClick: async () => {
@@ -79,7 +82,7 @@ export function modal(title, body, actions = [], opts = {}) {
     return b;
   }));
   d.append(h("div", { class: "dlg" },
-    h("header", null, h("h2", { style: "margin:0" }, title), h("button", { class: "ib", style: "background:var(--line);color:var(--ink)", "aria-label": "Close", onClick: close }, icon("x"))),
+    h("header", null, h("h2", { style: "margin:0" }, title), h("button", { class: "ib", "aria-label": "Close", onClick: close }, icon("x"))),
     body, actions.length ? foot : null));
   d.addEventListener("cancel", () => setTimeout(() => d.remove()));
   document.body.append(d); d.showModal();
@@ -91,6 +94,18 @@ export function select(opts, value, props = {}) {
   return h("select", props, opts.map((o) => { const [v, t] = Array.isArray(o) ? o : [o, cap(o)]; return h("option", { value: v, selected: v === value }, t); }));
 }
 export function empty(title, text, action) { return h("div", { class: "empty" }, h("b", null, title), text, action ? h("div", { style: "margin-top:1rem" }, action) : null); }
-export function figure(v, label) { return h("div", { class: "card flat" }, h("div", { class: "figure" }, v, h("small", { class: "muted" }, label))); }
+export function figure(v, label, ic, tone = "pink") {
+  return h("div", { class: "card stat" }, ic ? h("div", { class: "ico " + tone }, ic.length > 2 ? icon(ic) : ic) : null,
+    h("div", { class: "figure" }, v, h("small", { class: "muted" }, label)));
+}
+const GRAD = [["#ff2e93", "#7c5cff"], ["#2f6bff", "#18c8c8"], ["#f5a524", "#ff4f7b"], ["#17a673", "#2f6bff"], ["#7c5cff", "#ff6bb5"], ["#ff6b3d", "#ffb02e"]];
+export function avatar(name, id = 0, cls = "") {
+  const g = GRAD[Math.abs(Number(id) || 0) % GRAD.length];
+  return h("div", { class: "avatar " + cls, style: `--a1:${g[0]};--a2:${g[1]}`, "aria-hidden": "true" }, initials(name));
+}
+export function greeting() { const hr = new Date().getHours(); return hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Good evening"; }
+export const SKILL_TINT = { maid: "#ffe3f1", cook: "#fff0d1", cleaner: "#e3ecff", babysitter: "#ebe6ff", driver: "#d9f5ea" };
+export const SKILL_NAME = { maid: "Maid", cook: "Cook", cleaner: "Cleaner", babysitter: "Babysitter", driver: "Driver" };
+export const SKILL_SUB = { maid: "Home cleaning and housework", cook: "Daily meals and kitchen help", cleaner: "Deep cleaning services", babysitter: "Child care and school help", driver: "Safe city driving" };
 export function bar(pct, cls = "") { return h("div", { class: "bar " + cls }, h("i", { style: `width:${Math.max(2, Math.min(100, pct))}%` })); }
 export const skeleton = (n = 3) => h("div", { class: "grid g3" }, Array.from({ length: n }, () => h("div", { class: "skel" })));

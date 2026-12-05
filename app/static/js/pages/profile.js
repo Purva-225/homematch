@@ -18,7 +18,7 @@ export async function profile({ user, refresh }) {
       toast("Saved"); S.user = (await get("/auth/me")).user; refresh();
     } catch (e) { toast(e.message, true); }
   };
-  return h("div", { class: "stack" }, h("h1", { style: "font-size:2rem" }, "Profile"),
+  return h("div", { class: "stack" }, h("h1", { class: "page-title" }, "Profile"),
     h("div", { class: "grid g2" },
       h("section", { class: "card stack" }, h("h2", null, "About you"), field("Name", name), field("Phone (shown only when a booking is active)", phone),
         h("div", { class: "fields" }, field("City", city), field("Area", area)),
