@@ -109,3 +109,29 @@ export const SKILL_NAME = { maid: "Maid", cook: "Cook", cleaner: "Cleaner", baby
 export const SKILL_SUB = { maid: "Home cleaning and housework", cook: "Daily meals and kitchen help", cleaner: "Deep cleaning services", babysitter: "Child care and school help", driver: "Safe city driving" };
 export function bar(pct, cls = "") { return h("div", { class: "bar " + cls }, h("i", { style: `width:${Math.max(2, Math.min(100, pct))}%` })); }
 export const skeleton = (n = 3) => h("div", { class: "grid g3" }, Array.from({ length: n }, () => h("div", { class: "skel" })));
+
+/** Card that leans toward the cursor and follows it a little, with a soft spotlight. Off for touch / reduced motion. */
+export function tilt(el, { max = 9, shift = 14 } = {}) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches || matchMedia("(pointer: coarse)").matches) return el;
+  el.classList.add("tilt");
+  let raf = 0;
+  el.addEventListener("pointermove", (e) => {
+    const r = el.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+    cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(() => {
+      el.classList.add("live");
+      el.style.setProperty("--ry", `${(x - .5) * 2 * max}deg`);
+      el.style.setProperty("--rx", `${-(y - .5) * 2 * max}deg`);
+      el.style.setProperty("--tx", `${(x - .5) * 2 * shift}px`);
+      el.style.setProperty("--ty", `${(y - .5) * 2 * shift}px`);
+      el.style.setProperty("--mx", `${x * 100}%`);
+      el.style.setProperty("--my", `${y * 100}%`);
+    });
+  });
+  el.addEventListener("pointerleave", () => {
+    cancelAnimationFrame(raf);
+    el.classList.remove("live");
+    ["--rx", "--ry", "--tx", "--ty"].forEach((k) => el.style.setProperty(k, "0"));
+  });
+  return el;
+}

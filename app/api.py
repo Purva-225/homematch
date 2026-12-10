@@ -1,3 +1,4 @@
+import os
 import re
 import time
 import json
@@ -12,6 +13,9 @@ from .extensions import db
 from .models import (User, WorkerProfile, Booking, Payment, Review, Message, Ticket, Notification, Favorite,
                      OPEN, PENDING, HOLDING)
 from . import services as sv
+from .security import can, issue_token, verify_token, ACCESS_TTL
+from .observability import log_event
+from flask import g
 from .ml import models, knn_rank, kmeans_segments, coords, AREAS, SKILLS, km
 
 api = Blueprint("api", __name__, url_prefix="/api")
@@ -21,20 +25,34 @@ _tries = defaultdict(list)
 
 # ------------------------------------------------------------------ helpers
 def me():
+    """Cookie session for browsers; `Authorization: Bearer <token>` for API clients (scoped, short-lived)."""
+    auth = request.headers.get("Authorization", "")
+    if auth.startswith("Bearer "):
+        u, scopes = verify_token(auth[7:])
+        g.token_scopes = scopes
+        g.uid = u.id if u else None
+        return u
     uid = session.get("uid")
     u = db.session.get(User, uid) if uid else None
-    return u if u and u.active else None
+    u = u if u and u.active else None
+    g.uid = u.id if u else None
+    return u
 
 
-def need(*roles):
+def need(*checks):
+    """need("booking:create") asks the ACL for a permission; need("admin") still accepts plain role names."""
+    perms = [c for c in checks if ":" in c]
+    roles = [c for c in checks if ":" not in c]
+
     def deco(f):
         @wraps(f)
         def w(*a, **k):
             u = me()
             if not u:
                 return jsonify(error="Please log in."), 401
-            if roles and u.role not in roles:
-                return jsonify(error="Not allowed for your role."), 403
+            if (roles and u.role not in roles) or not all(can(u, p) for p in perms):
+                log_event("access.denied", level="warning", uid=u.id, role=u.role, path=request.path)
+                return jsonify(error="You do not have permission to do this."), 403
             return f(u, *a, **k)
         return w
     return deco
@@ -52,6 +70,8 @@ def _bad(e):
 
 @api.before_request
 def _csrf():
+    if request.headers.get("Authorization", "").startswith("Bearer ") or request.path == "/api/auth/token":
+        return None                      # token requests carry no cookie, so there is nothing for CSRF to abuse
     if request.method in ("POST", "PATCH", "DELETE", "PUT") and request.headers.get("X-HM") != "1":
         return jsonify(error="Bad request."), 400
 
@@ -118,7 +138,7 @@ def s_booking(b, viewer):
 @api.get("/meta")
 def meta():
     return jsonify(areas={c: list(a) for c, a in AREAS.items()}, skills=SKILLS, shifts=["morning", "evening", "fullday"],
-                   demo=False)
+                   demo=False, oauth=bool(os.getenv("GOOGLE_CLIENT_ID") and os.getenv("GOOGLE_CLIENT_SECRET")))
 
 
 @api.get("/stats")
@@ -179,11 +199,30 @@ def login():
     u = db.session.scalar(select(User).where(User.email == email))
     if not u or not u.active or not check_password_hash(u.password_hash, d.get("password") or ""):
         _tries[key].append(now)
+        log_event("auth.login_failed", level="warning", ip=request.remote_addr)
         return jsonify(error="Wrong email or password."), 401
     session.clear()
     session["uid"] = u.id
     session.permanent = True
+    log_event("auth.login", uid=u.id, role=u.role)
     return jsonify(user=s_user(u))
+
+
+@api.post("/auth/token")
+def token():
+    """API login: email + password (+ optional scopes) -> short-lived bearer token limited to the scopes you ask for."""
+    d = body()
+    key = f"tok|{request.remote_addr}|{(d.get('email') or '').lower()}"
+    now = time.time()
+    _tries[key] = [t for t in _tries[key] if now - t < 300]
+    u = db.session.scalar(select(User).where(User.email == (d.get("email") or "").strip().lower()))
+    if len(_tries[key]) >= 8 or not u or not u.active or not check_password_hash(u.password_hash, d.get("password") or ""):
+        _tries[key].append(now)
+        log_event("auth.token_denied", level="warning", ip=request.remote_addr)
+        return jsonify(error="Wrong email or password."), 401
+    tok, scopes = issue_token(u, d.get("scopes") if isinstance(d.get("scopes"), list) else None)
+    log_event("auth.token_issued", uid=u.id, scopes=len(scopes))
+    return jsonify(access_token=tok, token_type="Bearer", expires_in=ACCESS_TTL, scopes=scopes)
 
 
 @api.post("/auth/logout")
@@ -227,7 +266,7 @@ def change_pw(u):
 
 # ------------------------------------------------------------------ discovery
 @api.get("/workers")
-@need("customer", "admin")
+@need("worker:search")
 def search_workers(u):
     a = request.args
     skill, shift = a.get("skill") or "maid", a.get("shift") or None
@@ -273,7 +312,7 @@ def worker_detail(u, wid):
 
 
 @api.get("/favorites")
-@need("customer")
+@need("favorite:manage")
 def favs(u):
     ids = db.session.scalars(select(Favorite.worker_id).where(Favorite.customer_id == u.id)).all()
     ws = [db.session.get(User, i) for i in ids]
@@ -281,7 +320,7 @@ def favs(u):
 
 
 @api.post("/favorites/<int:wid>")
-@need("customer")
+@need("favorite:manage")
 def fav_add(u, wid):
     if not db.session.get(Favorite, (u.id, wid)) and db.session.get(WorkerProfile, wid):
         db.session.add(Favorite(customer_id=u.id, worker_id=wid))
@@ -290,7 +329,7 @@ def fav_add(u, wid):
 
 
 @api.delete("/favorites/<int:wid>")
-@need("customer")
+@need("favorite:manage")
 def fav_del(u, wid):
     f = db.session.get(Favorite, (u.id, wid))
     if f:
@@ -301,15 +340,16 @@ def fav_del(u, wid):
 
 # ------------------------------------------------------------------ bookings
 @api.post("/bookings")
-@need("customer")
+@need("booking:create")
 def new_booking(u):
     bid = sv.create_booking(u, body())
+    log_event("booking.created", booking=bid, customer=u.id)
     b = db.session.get(Booking, bid)
     return jsonify(booking=s_booking(b, u), your_position=sv.queue_position(b)), 201
 
 
 @api.get("/bookings")
-@need("customer", "worker")
+@need("booking:view")
 def my_bookings(u):
     col = Booking.customer_id if u.role == "customer" else Booking.worker_id
     rows = db.session.scalars(select(Booking).where(col == u.id).order_by(Booking.id.desc()).limit(200)).all()
@@ -317,7 +357,7 @@ def my_bookings(u):
 
 
 @api.get("/bookings/<int:bid>")
-@need("customer", "worker")
+@need("booking:view")
 def one_booking(u, bid):
     b = db.session.get(Booking, bid)
     if not b or u.id not in (b.customer_id, b.worker_id):
@@ -326,10 +366,11 @@ def one_booking(u, bid):
 
 
 @api.post("/bookings/<int:bid>/action")
-@need("customer", "worker")
+@need("booking:act")
 def booking_action(u, bid):
     d = body()
     sv.act(u, bid, d.get("action", ""), d)
+    log_event("booking.action", booking=bid, action=d.get("action"), uid=u.id, role=u.role)
     return jsonify(booking=s_booking(db.session.get(Booking, bid), u))
 
 
@@ -346,7 +387,7 @@ def cust_dash(u):
 
 
 @api.get("/worker/dashboard")
-@need("worker")
+@need("worker:manage")
 def work_dash(u):
     p = u.profile
     reqs = db.session.scalars(select(Booking).where(Booking.worker_id == u.id, Booking.status.in_(PENDING))
@@ -371,7 +412,7 @@ def _tie_note(b, w):
 
 
 @api.patch("/worker/profile")
-@need("worker")
+@need("worker:manage")
 def upd_profile(u):
     d, p = body(), u.profile
     if d.get("bio") is not None:
@@ -391,7 +432,7 @@ def upd_profile(u):
 
 
 @api.post("/worker/availability")
-@need("worker")
+@need("worker:manage")
 def avail(u):
     u.profile.available = bool(body().get("available"))
     db.session.commit()
@@ -399,7 +440,7 @@ def avail(u):
 
 
 @api.post("/worker/verification")
-@need("worker")
+@need("worker:manage")
 def verify_req(u):
     if u.profile.verified in ("none", "rejected"):
         u.profile.verified = "pending"
@@ -408,7 +449,7 @@ def verify_req(u):
 
 
 @api.get("/worker/earnings")
-@need("worker")
+@need("worker:manage")
 def earnings(u):
     rows = db.session.execute(select(Payment, Booking).join(Booking).where(Booking.worker_id == u.id).order_by(Payment.id.desc())).all()
     rel = sum(p.amount - p.fee for p, _ in rows if p.status == "released")
@@ -418,7 +459,7 @@ def earnings(u):
 
 
 @api.get("/payments")
-@need("customer")
+@need("payment:view")
 def my_payments(u):
     rows = db.session.execute(select(Payment, Booking).join(Booking).where(Booking.customer_id == u.id).order_by(Payment.id.desc())).all()
     return jsonify(items=[dict(booking=b.id, worker=b.worker.name, amount=p.amount, fee=p.fee, status=p.status,
@@ -434,7 +475,7 @@ def _has_link(a, b):
 
 
 @api.get("/messages/conversations")
-@need("customer", "worker")
+@need("message:use")
 def convs(u):
     col, oth = (Booking.customer_id, Booking.worker_id) if u.role == "customer" else (Booking.worker_id, Booking.customer_id)
     ids = db.session.scalars(select(oth).where(col == u.id).distinct()).all()
@@ -449,7 +490,7 @@ def convs(u):
 
 
 @api.get("/messages/with/<int:oid>")
-@need("customer", "worker")
+@need("message:use")
 def thread(u, oid):
     after = int(request.args.get("after") or 0)
     ms = db.session.scalars(select(Message).where(Message.id > after, or_(and_(Message.sender_id == u.id, Message.receiver_id == oid),
@@ -459,7 +500,7 @@ def thread(u, oid):
 
 
 @api.post("/messages/with/<int:oid>")
-@need("customer", "worker")
+@need("message:use")
 def send(u, oid):
     t = (body().get("text") or "").strip()[:500]
     if not t or not db.session.get(User, oid) or not _has_link(u.id, oid):
@@ -489,7 +530,7 @@ def notes_read(u):
 
 # ------------------------------------------------------------------ support
 @api.get("/tickets")
-@need("customer", "worker")
+@need("ticket:create")
 def my_tickets(u):
     rows = db.session.scalars(select(Ticket).where(Ticket.user_id == u.id).order_by(Ticket.id.desc())).all()
     return jsonify(items=[s_ticket(t) for t in rows])
@@ -501,7 +542,7 @@ def s_ticket(t):
 
 
 @api.post("/tickets")
-@need("customer", "worker")
+@need("ticket:create")
 def new_ticket(u):
     d = body()
     if len((d.get("subject") or "").strip()) < 4:
@@ -514,7 +555,7 @@ def new_ticket(u):
 
 
 @api.post("/sos")
-@need("customer", "worker")
+@need("sos:create")
 def sos(u):
     t = Ticket(user_id=u.id, kind="sos", subject=f"SOS from {u.name}", body=f"{u.area}, {u.city} · phone {u.phone or 'n/a'} · {(body().get('note') or '')[:300]}")
     db.session.add(t)
@@ -577,7 +618,7 @@ def _recent_activity():
 
 
 @api.get("/admin/overview")
-@need("admin")
+@need("admin:manage")
 def adm_over(u):
     cnt = lambda m, *w: db.session.scalar(select(func.count()).select_from(m).where(*w))
     ws = db.session.scalars(select(WorkerProfile)).all()
@@ -595,14 +636,14 @@ def adm_over(u):
 
 
 @api.get("/admin/verifications")
-@need("admin")
+@need("admin:manage")
 def adm_verif(u):
     rows = db.session.scalars(select(User).join(WorkerProfile).where(WorkerProfile.verified == "pending")).all()
     return jsonify(items=[dict(id=w.id, name=w.name, skill=w.profile.skill, city=w.city, area=w.area, experience=w.profile.experience) for w in rows])
 
 
 @api.post("/admin/verifications/<int:wid>")
-@need("admin")
+@need("admin:manage")
 def adm_verif_do(u, wid):
     p = db.session.get(WorkerProfile, wid)
     if not p:
@@ -614,14 +655,14 @@ def adm_verif_do(u, wid):
 
 
 @api.get("/admin/tickets")
-@need("admin")
+@need("admin:manage")
 def adm_tix(u):
     rows = db.session.scalars(select(Ticket).order_by(Ticket.status.desc(), Ticket.id.desc()).limit(100)).all()
     return jsonify(items=[s_ticket(t) for t in rows])
 
 
 @api.post("/admin/tickets/<int:tid>/resolve")
-@need("admin")
+@need("admin:manage")
 def adm_resolve(u, tid):
     d = body()
     t = db.session.get(Ticket, tid)
@@ -652,7 +693,7 @@ def adm_resolve(u, tid):
 
 
 @api.get("/admin/users")
-@need("admin")
+@need("admin:manage")
 def adm_users(u):
     q = (request.args.get("q") or "").lower()
     rows = db.session.scalars(select(User).where(User.role != "admin").order_by(User.id.desc()).limit(300)).all()
@@ -661,7 +702,7 @@ def adm_users(u):
 
 
 @api.post("/admin/users/<int:uid>/toggle")
-@need("admin")
+@need("admin:manage")
 def adm_toggle(u, uid):
     x = db.session.get(User, uid)
     if not x or x.role == "admin":

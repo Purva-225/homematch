@@ -1,0 +1,52 @@
+# Whole production-style stack on one machine:
+#   nginx (load balancer) -> app1, app2 (Gunicorn) -> MySQL, RabbitMQ (+ consumer), Prometheus + Grafana (monitoring)
+#   docker compose -f docker-compose.prod.yml up --build      then open http://localhost:8080
+#   Grafana: http://localhost:3000 (admin / admin) -> add Prometheus data source http://prometheus:9090
+x-app: &app
+  build: .
+  depends_on: {db: {condition: service_healthy}, mq: {condition: service_healthy}}
+  environment: &env
+    DATABASE_URL: mysql://hm:hm@db:3306/homematch
+    SECRET_KEY: local-dev-secret-change-me
+    SEED_DEMO: "1"
+    MQ_BACKEND: rabbitmq
+    RABBITMQ_URL: amqp://guest:guest@mq:5672/%2F
+    METRICS_TOKEN: change-me-metrics-token
+    WEB_CONCURRENCY: "2"
+services:
+  db:
+    image: mysql:8.4
+    environment: {MYSQL_DATABASE: homematch, MYSQL_USER: hm, MYSQL_PASSWORD: hm, MYSQL_ROOT_PASSWORD: root}
+    command: --character-set-server=utf8mb4 --transaction-isolation=READ-COMMITTED --max-connections=300
+    healthcheck: {test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot"], interval: 5s, retries: 20}
+    volumes: [dbdata:/var/lib/mysql]
+  mq:
+    image: rabbitmq:3.13-management
+    healthcheck: {test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"], interval: 10s, retries: 12}
+    ports: ["15672:15672"]                       # RabbitMQ admin UI (guest / guest)
+  app1:
+    <<: *app
+    build: {context: ., dockerfile: Dockerfile.prod}
+    environment: {<<: *env, INSTANCE_NAME: app1}
+  app2:
+    <<: *app
+    build: {context: ., dockerfile: Dockerfile.prod}
+    environment: {<<: *env, INSTANCE_NAME: app2, AUTO_INIT: "0"}   # app1 creates tables, app2 only serves
+  consumer:
+    <<: *app
+    build: {context: ., dockerfile: Dockerfile.prod}
+    command: ["flask", "--app", "wsgi", "consume"]
+    environment: {<<: *env, AUTO_INIT: "0"}
+  lb:
+    image: nginx:1.27-alpine
+    depends_on: [app1, app2]
+    volumes: ["./deploy/nginx-lb.conf:/etc/nginx/conf.d/default.conf:ro"]
+    ports: ["8080:80"]
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    volumes: ["./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    ports: ["9090:9090"]
+  grafana:
+    image: grafana/grafana:11.2.0
+    ports: ["3000:3000"]
+volumes: {dbdata: {}}

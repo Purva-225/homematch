@@ -12,16 +12,25 @@ def create_app(config=None):
         app.config.update(config)
     if app.config["SECRET_KEY"] == "dev-only-change-me" and os.getenv("APP_ENV") == "production":
         raise RuntimeError("Set SECRET_KEY in production.")
+    hops = int(os.getenv("TRUSTED_PROXIES", "1"))      # proxies in front of us (nginx, ALB, CDN): real client IP + https
+    from werkzeug.middleware.proxy_fix import ProxyFix
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=hops, x_proto=hops, x_host=hops)
     db.init_app(app)
     if app.config["SQLALCHEMY_DATABASE_URI"].startswith("sqlite"):
         _sqlite_serialised_writes(app)
+    from .observability import init_observability
+    init_observability(app)
+    from . import mq  # noqa: F401  (registers the commit hooks that publish queued notifications)
     from .api import api
+    from .oauth import oauth
     app.register_blueprint(api)
+    app.register_blueprint(oauth)
 
     @app.get("/healthz")
     def healthz():
         db.session.execute(text("SELECT 1"))
-        return jsonify(status="ok")
+        from .observability import INSTANCE
+        return jsonify(status="ok", instance=INSTANCE)
 
     @app.after_request
     def headers(r):
@@ -49,6 +58,27 @@ def create_app(config=None):
     def err(e):
         db.session.rollback()
         return jsonify(error="Something went wrong on our side. Please try again."), 500
+
+    @app.cli.command("consume")
+    def consume_cmd():
+        """Run the message-queue consumer (needed for MQ_BACKEND=rabbitmq or kafka)."""
+        mq.run_consumer(app)
+
+    @app.cli.command("encrypt-phones")
+    def encrypt_phones_cmd():
+        """One-off: widen users.phone and encrypt phone numbers already stored as plain text."""
+        from sqlalchemy.orm.attributes import flag_modified
+        from .models import User
+        if db.engine.dialect.name in ("mysql", "mariadb"):
+            db.session.execute(text("ALTER TABLE users MODIFY phone VARCHAR(255)"))
+            db.session.commit()
+        n = 0
+        for u in db.session.scalars(select(User)):
+            if u.phone:
+                flag_modified(u, "phone")
+                n += 1
+        db.session.commit()
+        print(f"encrypted {n} phone numbers")
 
     @app.cli.command("init-db")
     def init_db_cmd():
@@ -87,6 +117,11 @@ def init_db(app):
             if mysql:
                 conn.execute(text("SELECT GET_LOCK('homematch_init', 60)"))
             db.create_all()
+            if mysql:   # older databases have users.phone VARCHAR(20); encrypted values are longer
+                n = conn.execute(text("SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.columns WHERE table_schema=DATABASE() "
+                                      "AND table_name='users' AND column_name='phone'")).scalar()
+                if n and n < 255:
+                    conn.execute(text("ALTER TABLE users MODIFY phone VARCHAR(255) NULL"))
             from .seed import seed
             seed(app)
         finally:

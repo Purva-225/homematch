@@ -1,4 +1,5 @@
 from datetime import datetime, date
+from .security import EncryptedString
 from .extensions import db
 
 OPEN = ("requested", "countered", "accepted", "active")      # one such booking per customer-worker pair
@@ -17,7 +18,7 @@ class User(db.Model):
     role = db.Column(db.String(10), nullable=False, index=True)       # customer | worker | admin
     name = db.Column(db.String(80), nullable=False)
     email = db.Column(db.String(160), nullable=False, unique=True)
-    phone = db.Column(db.String(20), default="")
+    phone = db.Column(EncryptedString, default="")
     password_hash = db.Column(db.String(255), nullable=False)
     city = db.Column(db.String(40), default="Pune")
     area = db.Column(db.String(60), default="")

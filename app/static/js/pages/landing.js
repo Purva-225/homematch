@@ -1,4 +1,4 @@
-import { h, icon, brandGlyph, field, select, modal, money, toast, cap, SKILL_ICON, SKILL_TINT, SKILL_NAME, SKILL_SUB } from "../ui.js";
+import { h, icon, brandGlyph, field, select, modal, money, toast, cap, tilt, SKILL_ICON, SKILL_TINT, SKILL_NAME, SKILL_SUB } from "../ui.js";
 import { get, post } from "../api.js";
 import { S } from "../state.js";
 
@@ -51,7 +51,7 @@ export default function landing({ onAuth }) {
   return h("div", null,
     h("header", { class: "top" }, h("a", { class: "brand", href: "#" }, brandGlyph(), h("span", null, "Home", h("b", null, "Match"))),
       h("nav", { class: "nav", "aria-label": "Main" }, h("a", { href: "#", "aria-current": "page" }, "Home"), h("a", { href: "#find", onClick: (e) => { e.preventDefault(); search("maid", "Pune"); } }, "Find Workers"),
-        h("a", { href: "#workers", onClick: (e) => { e.preventDefault(); open("register-worker"); } }, "For Workers"), h("a", { href: "#about", onClick: go("about") }, "About")),
+        h("a", { href: "#workers", onClick: (e) => { e.preventDefault(); open("register-worker"); } }, "For Workers"), h("a", { href: "#about", onClick: go("about") }, "About"), h("a", { href: "#/architecture" }, "How it works")),
       h("div", { class: "tools" }, h("button", { class: "btn ghost sm", onClick: () => open("login") }, "Log In"), h("button", { class: "btn sm", onClick: () => open("register") }, "Sign Up"))),
     h("main", null,
       h("section", { class: "hero" },
@@ -73,13 +73,13 @@ export default function landing({ onAuth }) {
           feat("spark", "Skill matching", "Ranks by skill, experience and rating for your needs."),
           feat("wallet", "Salary compatibility", "Shows a fair salary and the chance a worker accepts your offer."),
           feat("shield", "Trust score", "Built from ratings, completed jobs and ID verification.")),
-        h("div", { class: "card stack" }, h("h3", null, "What should I pay?"), h("p", { class: "muted" }, "Try our salary model."),
-          h("div", { class: "fields" }, field("Work", sk), field("City", cs)), field("Experience", exp), out, sub)),
+        tilt(h("div", { class: "card stack" }, h("h3", null, "What should I pay?"), h("p", { class: "muted" }, "Try our salary model."),
+          h("div", { class: "fields" }, field("Work", sk), field("City", cs)), field("Experience", exp), out, sub))),
       h("section", { class: "grid g3 how", style: "margin-top:2.4rem", "aria-label": "How it works" },
         h("div", { class: "card" }, h("h3", null, "Search by what matters"), h("p", { class: "muted" }, "Skill, area, shift and budget. See the match score and the chance a worker will say yes.")),
         h("div", { class: "card" }, h("h3", null, "Pay safely"), h("p", { class: "muted" }, "Money stays held until you confirm the work. If something goes wrong, support can refund or split it.")),
         h("div", { class: "card" }, h("h3", null, "Fair when it is busy"), h("p", { class: "muted" }, "Many families want the same worker? Requests line up in order. The worker chooses, and nobody is double-booked."))),
-      h("p", { class: "muted", style: "margin-top:2.4rem;text-align:center" }, "HomeMatch · Verified domestic help across Maharashtra")));
+      h("p", { class: "muted", style: "margin-top:2.4rem;text-align:center" }, "HomeMatch · Verified domestic help across Maharashtra · ", h("a", { href: "#/architecture" }, "How it is built"))));
 }
 
 function authDialog(mode, onAuth) {
@@ -108,6 +108,7 @@ function authDialog(mode, onAuth) {
       reg ? h("div", { class: "fields" }, field("City", cityS), field("Area", areaS)) : null,
       reg && role === "worker" ? h("div", { class: "fields" }, field("Work", sk), field("Shift", shift), inp("experience", "Years of experience", "number", { min: 0, max: 40, value: 1 }), inp("expected_salary", "Expected salary per month (optional)", "number", { min: 1000, req: false })) : null,
       err, h("button", { class: "btn", type: "submit" }, reg ? "Create account" : "Log in"),
+      S.meta.oauth ? h("a", { class: "btn ghost", href: `/api/auth/oauth/google/start?role=${role}` }, "Continue with Google") : null,
       h("p", { class: "muted" }, reg ? "Already have an account? " : "New here? ", h("a", { href: "#", onClick: (e) => { e.preventDefault(); reg = !reg; draw(); } }, reg ? "Log in" : "Sign up")));
     box.replaceChildren(form);
     dlg.el.querySelector("h2").textContent = reg ? "Create your account" : "Welcome back";

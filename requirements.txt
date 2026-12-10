@@ -6,3 +6,4 @@ cryptography>=42
 gunicorn>=22
 numpy>=1.26
 pytest>=8
+requests>=2.31

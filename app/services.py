@@ -18,6 +18,9 @@ from flask import current_app
 from sqlalchemy import select, func, or_
 from sqlalchemy.exc import OperationalError, IntegrityError
 from .extensions import db
+from . import rules
+from .ml import models
+from .observability import log_event
 from .models import (User, WorkerProfile, Booking, Payment, Review, Notification, Ticket,
                      OPEN, PENDING, HOLDING)
 
@@ -29,7 +32,9 @@ class Conflict(Exception):
 
 
 def notify(uid, text, link=""):
-    db.session.add(Notification(user_id=uid, text=text[:200], link=link))
+    """Notifications favour AVAILABILITY: they are queued and delivered after the booking transaction commits.
+    If the queue or the notification store is down, the booking itself still succeeds (see mq.py)."""
+    db.session.info.setdefault("notes", []).append(dict(user_id=uid, text=text[:200], link=link))
 
 
 def run_tx(fn, tries=5):
@@ -108,20 +113,21 @@ def create_booking(cust, data):
 
     def tx():
         wp = _lock_worker(wid)                       # <- serialises all requests for THIS worker
-        if not wp or not wp.user.active:
-            raise Conflict("Worker not found.", 404)
-        if not wp.available:
-            raise Conflict("This worker is not taking new work right now.")
-        if wp.shift != "fullday" and wp.shift != shift:
-            raise Conflict(f"This worker only works the {wp.shift} shift.")
-        if not _free_slot(wid, shift):
-            raise Conflict("This worker was just booked for that shift. Try another worker.")
-        dup = db.session.execute(select(Booking.id).where(Booking.customer_id == cust.id, Booking.worker_id == wid,
-                                                         Booking.status.in_(OPEN))).first()
-        if dup:
-            raise Conflict("You already have an open booking with this worker.")
-        if queue_length(wid) >= current_app.config["MAX_PENDING_PER_WORKER"]:
-            raise Conflict("This worker already has a full queue of requests. Try a similar worker.")
+        ctx = dict(wp=wp, shift=shift, salary=salary, slot_free=True, duplicate=False, queue_len=0, fair=0, recent=0)
+        if wp and wp.user.active:
+            ctx.update(
+                slot_free=_free_slot(wid, shift),
+                duplicate=bool(db.session.execute(select(Booking.id).where(
+                    Booking.customer_id == cust.id, Booking.worker_id == wid, Booking.status.in_(OPEN))).first()),
+                queue_len=queue_length(wid),
+                fair=models().fair_salary(wp.skill, wp.experience, max(wp.rating or 0, 3.8), wp.user.city),
+                recent=db.session.scalar(select(func.count()).select_from(Booking).where(
+                    Booking.customer_id == cust.id, Booking.created_at >= rules.one_hour_ago())) or 0)
+        try:
+            rules.evaluate(rules.BOOKING_CREATE, ctx)   # <- business policy lives in rules.py
+        except rules.RuleViolation as e:
+            log_event("booking.rejected", rule=e.rule, customer=cust.id, worker=wid)
+            raise Conflict(e.msg, e.code)
         b = Booking(customer_id=cust.id, worker_id=wid, skill=wp.skill, shift=shift, start_date=start,
                     offered_salary=salary, note=(data.get("note") or "")[:300], status="requested")
         _set_keys(b)

@@ -223,3 +223,34 @@ main .stack>.tabs{border-color:var(--page-line)}main .stack>.tabs button{color:v
 .act{display:flex;gap:.8rem;padding:.65rem 0;border-bottom:1px solid var(--line);align-items:center}.act:last-child{border:0}
 .act .ico{width:36px;height:36px;border-radius:50%;flex:none}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* ---- landing motion: cursor-follow card + idle glowing rings ---- */
+@property --ang{syntax:"<angle>";inherits:false;initial-value:0deg}
+.tilt{--rx:0;--ry:0;--tx:0;--ty:0;--mx:50%;--my:50%;transform:perspective(900px) rotateX(var(--rx)) rotateY(var(--ry)) translate(var(--tx),var(--ty));
+  transition:transform .5s cubic-bezier(.2,.8,.2,1),box-shadow .5s;will-change:transform;
+  background:radial-gradient(340px circle at var(--mx) var(--my),rgba(255,46,147,.13),transparent 60%),var(--card)}
+.tilt.live{transition:transform .08s linear,box-shadow .2s;box-shadow:0 30px 60px -20px rgba(255,46,147,.45),0 10px 30px -10px rgba(0,0,0,.5)}
+.how .card{position:relative;isolation:isolate}
+.how .card::after{content:"";position:absolute;inset:-2px;border-radius:inherit;padding:2.5px;pointer-events:none;opacity:0;
+  background:conic-gradient(from var(--ang),transparent 0 52%,rgba(190,200,255,.95) 72%,#ff7ac0 86%,transparent 100%);
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);
+  animation:ring-spin 5s linear infinite,ring-fade 9s ease-in-out infinite}
+.how .card:nth-child(2)::after{animation-delay:0s,3s}.how .card:nth-child(3)::after{animation-delay:0s,6s}
+.how .card:hover::after{opacity:1;animation-play-state:running,paused}
+@keyframes ring-spin{to{--ang:360deg}}
+@keyframes ring-fade{0%,45%,100%{opacity:0}18%,30%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.how .card::after{animation:none}.tilt{transform:none!important}}
+
+/* ---- architecture page ---- */
+.archpage .chips{margin:1rem 0 .4rem;flex-wrap:wrap}.archpage .chip{text-decoration:none}
+.archflow{display:flex;flex-wrap:wrap;gap:.5rem;padding:0;margin:.2rem 0;list-style:none;counter-reset:f}
+.archflow li{counter-increment:f;background:var(--pink-soft);color:var(--pink-ink);padding:.55rem .9rem;border-radius:12px;font:600 .85rem var(--font);position:relative}
+.archflow li:not(:last-child)::after{content:"→";position:absolute;right:-.85rem;top:50%;transform:translateY(-50%);color:var(--ink2)}
+.archflow li:not(:last-child){margin-right:.9rem}
+.arch-points{display:grid;grid-template-columns:minmax(120px,200px) 1fr;gap:.55rem 1.2rem;margin:0}
+.arch-points dt{font-weight:700}.arch-points dd{margin:0;color:var(--ink2)}
+.tbl-wrap{overflow-x:auto}.arch-table{border-collapse:collapse;width:100%;font-size:.92rem}
+.arch-table th,.arch-table td{text-align:left;padding:.65rem .8rem;border-bottom:1px solid #e6e8f4;vertical-align:top}
+.arch-table thead th{color:var(--ink2);font-weight:600;font-size:.8rem;text-transform:uppercase;letter-spacing:.04em}
+.arch-table td{color:var(--ink2)}
+@media (max-width:640px){.arch-points{grid-template-columns:1fr}.arch-points dd{margin-bottom:.5rem}}

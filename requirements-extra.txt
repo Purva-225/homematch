@@ -1,0 +1,3 @@
+# Only if you switch these on (see docs/ARCHITECTURE.md)
+pika>=1.3            # MQ_BACKEND=rabbitmq
+kafka-python>=2.0    # MQ_BACKEND=kafka

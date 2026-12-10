@@ -10,7 +10,8 @@ H = {"X-HM": "1"}
 
 @pytest.fixture()
 def app():
-    a = create_app({"TESTING": True})
+    a = create_app({"TESTING": True, "MQ_SYNC": True,
+                    "SQLALCHEMY_ENGINE_OPTIONS": {"pool_size": 60, "max_overflow": 60}})
     with a.app_context():
         db.drop_all()
         db.create_all()

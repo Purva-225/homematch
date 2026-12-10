@@ -1,0 +1,6 @@
+global: {scrape_interval: 15s}
+scrape_configs:
+  - job_name: homematch
+    metrics_path: /metrics
+    authorization: {type: Bearer, credentials: change-me-metrics-token}   # same value as METRICS_TOKEN
+    static_configs: [{targets: ["app1:8000", "app2:8000"]}]

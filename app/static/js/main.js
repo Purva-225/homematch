@@ -75,6 +75,13 @@ async function togglePanel(btn, dot) {
 async function route() {
   const my = ++token;
   document.querySelector(".panel")?.remove();
+  if (location.hash.startsWith("#/architecture")) {
+    const m = await import("./pages/architecture.js");
+    if (my !== token) return;
+    app.replaceChildren(m.default({ loggedIn: !!S.user }));
+    document.title = "How HomeMatch is built · HomeMatch"; window.scrollTo(0, 0);
+    return;
+  }
   if (!S.user) {
     const m = await import("./pages/landing.js");
     app.replaceChildren(m.default({ onAuth: (u) => {
