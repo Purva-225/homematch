@@ -228,7 +228,8 @@ main .stack>.tabs{border-color:var(--page-line)}main .stack>.tabs button{color:v
 @property --ang{syntax:"<angle>";inherits:false;initial-value:0deg}
 .tilt{--rx:0;--ry:0;--tx:0;--ty:0;--mx:50%;--my:50%;transform:perspective(900px) rotateX(var(--rx)) rotateY(var(--ry)) translate(var(--tx),var(--ty));
   transition:transform .5s cubic-bezier(.2,.8,.2,1),box-shadow .5s;will-change:transform;
-  background:radial-gradient(340px circle at var(--mx) var(--my),rgba(255,46,147,.13),transparent 60%),var(--card)}
+  background:var(--card)}
+.tilt.live{background:radial-gradient(340px circle at var(--mx) var(--my),rgba(255,46,147,.13),transparent 60%),var(--card)}
 .tilt.live{transition:transform .08s linear,box-shadow .2s;box-shadow:0 30px 60px -20px rgba(255,46,147,.45),0 10px 30px -10px rgba(0,0,0,.5)}
 .how .card{position:relative;isolation:isolate}
 .how .card::after{content:"";position:absolute;inset:-2px;border-radius:inherit;padding:2.5px;pointer-events:none;opacity:0;
@@ -254,3 +255,6 @@ main .stack>.tabs{border-color:var(--page-line)}main .stack>.tabs button{color:v
 .arch-table thead th{color:var(--ink2);font-weight:600;font-size:.8rem;text-transform:uppercase;letter-spacing:.04em}
 .arch-table td{color:var(--ink2)}
 @media (max-width:640px){.arch-points{grid-template-columns:1fr}.arch-points dd{margin-bottom:.5rem}}
+.cat.tilt{transform:perspective(700px) rotateX(var(--rx)) rotateY(var(--ry)) translate(var(--tx),var(--ty))}
+.cat.tilt:hover{transform:perspective(700px) rotateX(var(--rx)) rotateY(var(--ry)) translate(var(--tx),var(--ty)) translateY(-3px)}
+.cat.tilt.live{box-shadow:0 18px 34px -14px rgba(255,46,147,.5),0 8px 18px -8px rgba(0,0,0,.45)}

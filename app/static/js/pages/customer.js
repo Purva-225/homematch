@@ -1,4 +1,4 @@
-import { h, icon, field, select, modal, money, toast, cap, figure, empty, statusBadge, greeting, skeleton, SKILL_ICON, SKILL_TINT, SKILL_NAME, SKILL_SUB } from "../ui.js";
+import { h, icon, field, select, modal, money, toast, cap, tilt, figure, empty, statusBadge, greeting, skeleton, SKILL_ICON, SKILL_TINT, SKILL_NAME, SKILL_SUB } from "../ui.js";
 import { get } from "../api.js";
 import { S } from "../state.js";
 import { assistantPanel, workerRow, openWorker } from "./shared.js";
@@ -20,7 +20,7 @@ export async function home({ user }) {
   return h("div", { class: "stack" },
     h("div", null, h("h1", { style: "font-size:2.1rem;margin:0" }, `${greeting()}, ${user.name.split(" ")[0]}`), h("p", { class: "muted" }, `📍 ${user.area}, ${user.city} · What do you need help with today?`)),
     h("form", { class: "searchbar", onSubmit: (e) => { e.preventDefault(); go(sk.value); } }, sk, area, h("button", { class: "btn", type: "submit" }, icon("search"), "Search")),
-    h("section", { class: "cats", "aria-label": "Services" }, S.meta.skills.map((s) => h("button", { class: "cat", onClick: () => go(s) }, h("i", { style: `--c:${SKILL_TINT[s]}` }, SKILL_ICON[s]), SKILL_NAME[s], h("small", null, SKILL_SUB[s])))),
+    h("section", { class: "cats", "aria-label": "Services" }, S.meta.skills.map((s) => tilt(h("button", { class: "cat", onClick: () => go(s) }, h("i", { style: `--c:${SKILL_TINT[s]}` }, SKILL_ICON[s]), SKILL_NAME[s], h("small", null, SKILL_SUB[s])), { max: 14, shift: 5 }))),
     h("div", { class: "grid g3" }, figure(d.active, "Active bookings", "cal", "green"), figure(d.pending, "Waiting for a reply", "clock", "amber"), figure(money(d.held), "Held safely for you", "lock", "violet")),
     h("div", { class: "grid g2" },
       h("section", { class: "stack" }, h("div", { class: "row sp" }, h("h2", null, h("span", { class: "pink" }, "AI Match"), " for you"), h("a", { href: "#/find", style: "color:var(--page-ink)" }, "View all")), rec),

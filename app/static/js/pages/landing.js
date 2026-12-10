@@ -65,7 +65,7 @@ export default function landing({ onAuth }) {
           stats),
         art),
       h("section", { class: "cats", "aria-label": "Popular services" }, S.meta.skills.map((s) =>
-        h("button", { class: "cat", onClick: () => search(s, city.value) }, h("i", { style: `--c:${SKILL_TINT[s]}` }, SKILL_ICON[s]), SKILL_NAME[s], h("small", null, SKILL_SUB[s])))),
+        tilt(h("button", { class: "cat", onClick: () => search(s, city.value) }, h("i", { style: `--c:${SKILL_TINT[s]}` }, SKILL_ICON[s]), SKILL_NAME[s], h("small", null, SKILL_SUB[s]))), { max: 14, shift: 5 })),
       h("section", { class: "aibox", id: "about" },
         h("div", null, h("h2", { style: "font-size:1.9rem" }, "Smarter Matching with ", h("span", { class: "pink" }, "AI")),
           h("p", { class: "muted", style: "color:var(--page-muted)" }, "Our models rank workers for you and tell you what a fair price looks like."),
