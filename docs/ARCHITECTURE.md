@@ -12,9 +12,15 @@
 | ACL | role -> permission table, `need("booking:create")` | `app/security.py`, `app/api.py` |
 | Rule engine | booking policy as data | `app/rules.py` |
 | Encryption | Fernet-encrypted phone column, key rotation | `app/security.py` |
+| Password recovery (OTP) | HMAC-hashed code, 5 min TTL (Redis, SQL fallback), 3 attempts, resend replaces, cooldown + hourly cap, no enumeration | `app/otp.py`, `app/api.py` |
+| Background email/SMS | queue + worker, encrypted jobs, retry with backoff 1/3/10/30/60 s | `app/mq.py`, `app/delivery.py` |
+| Password rules | server-enforced + live checklist | `app/passwords.py`, `ui.js` |
+| Google + Facebook login | OAuth with provider-id identities | `app/oauth.py` |
 | Trade-offs page | in-app explanation | `app/static/js/pages/architecture.js` (`#/architecture`) |
 
 ## Honest limits
+- Real email needs SMTP settings (Gmail app password or AWS SES). Real SMS needs a gateway account (Twilio); Indian SMS also needs DLT registration. Until then use `OTP_DEV_ECHO=1` for a demo only.
+- Redis and the SQL fallback were tested (Redis through a fake server). Real Redis, SMTP, Twilio, Google and Facebook were not exercised against live services.
 - RabbitMQ/Kafka, Google SSO, CloudWatch, Grafana and the AWS load balancer/CDN were written to standard APIs but were **not run
   against live services in development** (no accounts/brokers there). The memory queue, tokens, ACL, rules, encryption, metrics
   and the OAuth flow (with Google mocked) are covered by automated tests.

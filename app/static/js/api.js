@@ -1,4 +1,4 @@
-export class ApiError extends Error { constructor(m, status) { super(m); this.status = status; } }
+export class ApiError extends Error { constructor(m, status, data = {}) { super(m); this.status = status; this.data = data; } }
 export async function api(path, { method = "GET", body } = {}) {
   let r;
   try {
@@ -8,7 +8,7 @@ export async function api(path, { method = "GET", body } = {}) {
   let data = {};
   try { data = await r.json(); } catch { /* empty */ }
   if (r.status === 401 && path !== "/auth/login") window.dispatchEvent(new Event("hm:unauth"));
-  if (!r.ok) throw new ApiError(data.error || "Something went wrong.", r.status);
+  if (!r.ok) throw new ApiError(data.error || "Something went wrong.", r.status, data);
   return data;
 }
 export const get = (p) => api(p);

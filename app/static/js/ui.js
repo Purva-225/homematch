@@ -1,3 +1,4 @@
+import { S } from "./state.js";
 export function h(tag, props, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(props || {})) {
@@ -134,4 +135,32 @@ export function tilt(el, { max = 9, shift = 14 } = {}) {
     ["--rx", "--ry", "--tx", "--ty"].forEach((k) => el.style.setProperty(k, "0"));
   });
   return el;
+}
+
+const COMMON_PW = new Set(["password", "password1", "password@123", "passw0rd", "qwerty123", "12345678", "123456789", "1234567890",
+  "iloveyou", "admin123", "welcome1", "letmein1", "homematch", "homematch1", "abc12345", "india123"]);
+const PW_TESTS = {
+  length: (p) => p.length >= 8 && p.length <= 128, upper: (p) => /[A-Z]/.test(p), lower: (p) => /[a-z]/.test(p),
+  digit: (p) => /\d/.test(p), special: (p) => /[^A-Za-z0-9\s]/.test(p),
+  personal: (p, email) => { const l = (email || "").split("@")[0].toLowerCase(); return !(COMMON_PW.has(p.toLowerCase()) || (l.length >= 4 && p.toLowerCase().includes(l))); },
+};
+/** Live "password rules" checklist under a password input. The server enforces the same rules. */
+export function passwordRules(input, getEmail = () => "") {
+  const rules = (S.meta && S.meta.password_rules) || [];
+  const items = rules.map((r) => h("li", { "data-rule": r.id }, h("span", { class: "tick", "aria-hidden": "true" }, "○"), r.label));
+  const el = h("ul", { class: "pwrules", "aria-label": "Password rules", "aria-live": "polite" }, items);
+  const check = () => {
+    const p = input.value;
+    let all = true;
+    items.forEach((li) => {
+      const ok = p.length > 0 && PW_TESTS[li.dataset.rule](p, getEmail());
+      li.classList.toggle("ok", ok);
+      li.firstChild.textContent = ok ? "✓" : "○";
+      all = all && ok;
+    });
+    return all;
+  };
+  input.addEventListener("input", check);
+  check();
+  return { el, ok: check };
 }

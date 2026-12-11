@@ -46,7 +46,7 @@ def test_two_accepts_race_exactly_one_wins(app):
     wc, wid = signup(app, "worker", 1, skill="maid", shift="fullday")
     cs = customers(app, 6)
     ids = [c.post("/api/bookings", json=dict(worker_id=wid, shift="morning", salary=8000), headers=H).json["booking"]["id"] for c in cs]
-    res = blast([lambda i=i: app.test_client().post("/api/auth/login", json=dict(email="worker1@t.in", password="secret1"), headers=H) and None for i in ids[:1]])
+    res = blast([lambda i=i: app.test_client().post("/api/auth/login", json=dict(email="worker1@t.in", password="Secret@123"), headers=H) and None for i in ids[:1]])
     clients = [login(app, "worker1@t.in") for _ in ids]
     res = blast([lambda c=c, i=i: c.post(f"/api/bookings/{i}/action", json=dict(action="accept"), headers=H) for c, i in zip(clients, ids)])
     codes = [r.status_code for r in res]

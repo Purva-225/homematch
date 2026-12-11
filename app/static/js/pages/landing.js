@@ -1,4 +1,4 @@
-import { h, icon, brandGlyph, field, select, modal, money, toast, cap, tilt, SKILL_ICON, SKILL_TINT, SKILL_NAME, SKILL_SUB } from "../ui.js";
+import { h, icon, brandGlyph, field, select, modal, money, toast, cap, tilt, passwordRules, SKILL_ICON, SKILL_TINT, SKILL_NAME, SKILL_SUB } from "../ui.js";
 import { get, post } from "../api.js";
 import { S } from "../state.js";
 
@@ -16,6 +16,10 @@ const HOUSE = `<svg class="house" viewBox="0 0 400 400" role="img" aria-label="I
 
 export default function landing({ onAuth }) {
   const open = (mode) => authDialog(mode, onAuth);
+  const AUTH_MSG = { failed: "Sign-in did not work. Please try again.", exists: "An account with this email already exists. Log in with your password, or use Forgot password.",
+    noemail: "That account did not share an email address, so we could not sign you in." };
+  const am = /[?&]auth=(\w+)/.exec(location.hash);
+  if (am) { history.replaceState(null, "", "#/"); setTimeout(() => toast(AUTH_MSG[am[1]] || AUTH_MSG.failed, true), 400); }
   const search = (skill, city) => {
     try { sessionStorage.setItem("hm-find", JSON.stringify({ skill, city, area: "" })); sessionStorage.setItem("hm-landing", "1"); } catch { /* ignore */ }
     toast("Create a free account to see workers near you.");
@@ -82,36 +86,112 @@ export default function landing({ onAuth }) {
       h("p", { class: "muted", style: "margin-top:2.4rem;text-align:center" }, "HomeMatch · Verified domestic help across Maharashtra · ", h("a", { href: "#/architecture" }, "How it is built"))));
 }
 
-function authDialog(mode, onAuth) {
-  let role = mode === "register-worker" ? "worker" : "customer", reg = mode !== "login";
+const PROVIDER_NAME = { google: "Google", facebook: "Facebook" };
+
+function authDialog(mode, onAuth, startEmail = "") {
+  let role = mode === "register-worker" ? "worker" : "customer", reg = mode !== "login", view = mode === "forgot" ? "forgot" : "auth";
+  let recover = { step: "request", email: startEmail, channel: "email", wait: 0 }, timer = 0;
   const box = h("div"), err = h("p", { class: "badge bad", hidden: true, role: "alert" });
   let dlg;
-  const draw = () => {
+  const title = (t) => { dlg.el.querySelector("h2").textContent = t; };
+  const fail = (x) => { err.textContent = x.message; err.hidden = false; };
+  const draw = () => { clearInterval(timer); err.hidden = true; if (view === "auth") drawAuth(); else drawRecover(); };
+  const inp = (f, k, label, type = "text", extra = {}) => (f[k] = h("input", { type, name: k, autocomplete: extra.ac || "off", required: extra.req !== false, ...extra }), field(label, f[k]));
+
+  const social = () => (S.meta.oauth && S.meta.oauth.length ? h("div", { class: "stack", style: "gap:.5rem" },
+    h("p", { class: "muted divider" }, "or continue with"),
+    h("div", { class: "row", style: "gap:.5rem" }, S.meta.oauth.map((p) => h("a", { class: "btn ghost", style: "flex:1", href: `/api/auth/oauth/${p}/start?role=${role}` }, PROVIDER_NAME[p] || p)))) : null);
+
+  function drawAuth() {
     const f = {};
-    const inp = (k, label, type = "text", extra = {}) => (f[k] = h("input", { type, name: k, autocomplete: extra.ac || "off", required: extra.req !== false, ...extra }), field(label, f[k]));
     const cityS = select(Object.keys(S.meta.areas), "Pune"), areaS = select(S.meta.areas.Pune, "Kothrud");
     cityS.addEventListener("change", () => areaS.replaceChildren(...S.meta.areas[cityS.value].map((a) => h("option", { value: a }, a))));
     const sk = select(S.meta.skills, "maid"), shift = select(S.meta.shifts, "fullday");
+    const emailField = inp(f, "email", "Email", "email", { ac: "email", value: startEmail });
+    const pwField = inp(f, "password", reg ? "Create a password" : "Password", "password", { ac: reg ? "new-password" : "current-password" });
+    const rules = reg ? passwordRules(f.password, () => f.email.value) : null;
     const form = h("form", { class: "stack", onSubmit: async (e) => {
       e.preventDefault(); err.hidden = true;
+      if (rules && !rules.ok()) { fail(new Error("Please meet every password rule below.")); return; }
       const body = Object.fromEntries(Object.entries(f).map(([k, v]) => [k, v.value]));
       try {
         const r = reg ? await post("/auth/register", { ...body, role, city: cityS.value, area: areaS.value, skill: sk.value, shift: shift.value }) : await post("/auth/login", body);
         dlg.close(); toast(`Welcome, ${r.user.name.split(" ")[0]}!`); onAuth(r.user);
-      } catch (x) { err.textContent = x.message; err.hidden = false; }
+      } catch (x) { fail(x); }
     } },
       reg ? h("div", { class: "chips", role: "group", "aria-label": "I am a" }, ["customer", "worker"].map((r) =>
         h("button", { type: "button", class: "chip", "aria-pressed": role === r, onClick: () => { role = r; draw(); } }, r === "customer" ? "I need help at home" : "I am a worker"))) : null,
-      reg ? inp("name", "Full name", "text", { ac: "name" }) : null,
-      inp("email", "Email", "email", { ac: "email" }), inp("password", "Password (6+ characters)", "password", { ac: reg ? "new-password" : "current-password", minlength: 6 }),
-      reg ? inp("phone", "Phone (shared only after a booking is active)", "tel", { ac: "tel", req: false }) : null,
+      reg ? inp(f, "name", "Full name", "text", { ac: "name" }) : null,
+      emailField, pwField, rules ? rules.el : null,
+      !reg ? h("a", { href: "#", class: "forgot-link", onClick: (e) => { e.preventDefault(); startEmail = f.email.value; recover = { step: "request", email: f.email.value, channel: "email", wait: 0 }; view = "forgot"; draw(); } }, "Forgot password?") : null,
+      reg ? inp(f, "phone", "Phone (shared only after a booking is active)", "tel", { ac: "tel", req: false }) : null,
       reg ? h("div", { class: "fields" }, field("City", cityS), field("Area", areaS)) : null,
-      reg && role === "worker" ? h("div", { class: "fields" }, field("Work", sk), field("Shift", shift), inp("experience", "Years of experience", "number", { min: 0, max: 40, value: 1 }), inp("expected_salary", "Expected salary per month (optional)", "number", { min: 1000, req: false })) : null,
+      reg && role === "worker" ? h("div", { class: "fields" }, field("Work", sk), field("Shift", shift), inp(f, "experience", "Years of experience", "number", { min: 0, max: 40, value: 1 }), inp(f, "expected_salary", "Expected salary per month (optional)", "number", { min: 1000, req: false })) : null,
       err, h("button", { class: "btn", type: "submit" }, reg ? "Create account" : "Log in"),
-      S.meta.oauth ? h("a", { class: "btn ghost", href: `/api/auth/oauth/google/start?role=${role}` }, "Continue with Google") : null,
+      social(),
       h("p", { class: "muted" }, reg ? "Already have an account? " : "New here? ", h("a", { href: "#", onClick: (e) => { e.preventDefault(); reg = !reg; draw(); } }, reg ? "Log in" : "Sign up")));
     box.replaceChildren(form);
-    dlg.el.querySelector("h2").textContent = reg ? "Create your account" : "Welcome back";
-  };
+    title(reg ? "Create your account" : "Welcome back");
+  }
+
+  function drawRecover() {
+    const f = {};
+    if (recover.step === "request") {
+      title("Forgot your password?");
+      const chan = (v, label) => h("button", { type: "button", class: "chip", "aria-pressed": recover.channel === v, onClick: () => { recover.channel = v; draw(); } }, label);
+      box.replaceChildren(h("form", { class: "stack", onSubmit: async (e) => {
+        e.preventDefault(); err.hidden = true;
+        recover.email = f.email.value.trim();
+        try {
+          const r = await post("/auth/forgot", { email: recover.email, channel: recover.channel });
+          recover.step = "verify"; recover.wait = r.resend_after || 30; draw();
+        } catch (x) { fail(x); }
+      } },
+        h("p", { class: "muted" }, "Enter the email you signed up with. We will send a 6-digit code. It works for 5 minutes."),
+        inp(f, "email", "Email", "email", { ac: "email", value: recover.email }),
+        h("div", { class: "chips", role: "group", "aria-label": "Send the code by" }, chan("email", "Send to my email"), chan("sms", "Send SMS to my phone")),
+        err, h("button", { class: "btn", type: "submit" }, "Send code"), social(),
+        h("a", { href: "#", class: "forgot-link", onClick: (e) => { e.preventDefault(); view = "auth"; reg = false; draw(); } }, "Back to log in")));
+      return;
+    }
+    if (recover.step === "verify") {
+      title("Enter your code");
+      const codeField = inp(f, "otp", "6-digit code", "text", { inputmode: "numeric", pattern: "[0-9]{6}", maxlength: 6, ac: "one-time-code", class: "otp", placeholder: "••••••" });
+      const pwField = inp(f, "pw", "New password", "password", { ac: "new-password" });
+      const rules = passwordRules(f.pw, () => recover.email);
+      const confirm = inp(f, "pw2", "Confirm new password", "password", { ac: "new-password" });
+      const resend = h("button", { type: "button", class: "btn ghost sm" }, "Resend code");
+      const tick = () => { resend.disabled = recover.wait > 0; resend.textContent = recover.wait > 0 ? `Resend code in ${recover.wait}s` : "Resend code"; };
+      tick(); timer = setInterval(() => { if (recover.wait > 0) { recover.wait -= 1; tick(); } }, 1000);
+      resend.addEventListener("click", async () => {
+        err.hidden = true; resend.disabled = true;
+        try { const r = await post("/auth/forgot", { email: recover.email, channel: recover.channel }); recover.wait = r.resend_after || 30; f.otp.value = ""; toast("A new code was sent. The old one no longer works."); }
+        catch (x) { recover.wait = (x.data && x.data.retry_after) || 30; fail(x); }
+        tick();
+      });
+      box.replaceChildren(h("form", { class: "stack", onSubmit: async (e) => {
+        e.preventDefault(); err.hidden = true;
+        if (f.pw.value !== f.pw2.value) { fail(new Error("The two passwords do not match.")); return; }
+        if (!rules.ok()) { fail(new Error("Please meet every password rule below.")); return; }
+        try {
+          await post("/auth/reset", { email: recover.email, otp: f.otp.value.trim(), new_password: f.pw.value });
+          recover.step = "done"; draw();
+        } catch (x) {
+          fail(x);
+          if (x.data && x.data.code === "locked") { f.otp.value = ""; }
+        }
+      } },
+        h("p", { class: "muted" }, `If an account exists for ${recover.email}, we sent a 6-digit code to its email or phone. It expires in 5 minutes and you have 3 tries.`),
+        codeField, pwField, rules.el, confirm, err,
+        h("button", { class: "btn", type: "submit" }, "Reset password"),
+        h("div", { class: "row sp" }, resend, h("a", { href: "#", class: "forgot-link", onClick: (e) => { e.preventDefault(); recover.step = "request"; draw(); } }, "Use a different email"))));
+      f.otp.focus();
+      return;
+    }
+    title("Password changed");
+    box.replaceChildren(h("div", { class: "stack" },
+      h("p", null, "Your password was changed. For your safety you were signed out on all other devices."),
+      h("button", { class: "btn", onClick: () => { view = "auth"; reg = false; startEmail = recover.email; draw(); } }, "Log in now")));
+  }
   dlg = modal("", box); draw();
 }

@@ -64,3 +64,16 @@ If a test fails nothing is deployed.
 ## 7. Encrypt existing phone numbers (one time)
 Set `ENCRYPTION_KEY` in `.env` (keep a copy somewhere safe: losing it makes phone numbers unreadable), then on one server:
 `cd /srv/homematch && set -a && . ./.env && set +a && .venv/bin/flask --app wsgi encrypt-phones`
+
+## 8. Password recovery: email, SMS, Redis
+1. **Email (needed for OTP by email).** Easiest: a Gmail account with 2-step verification on, then Google Account -> Security -> App passwords.
+   In `.env`: `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_USER=you@gmail.com`, `SMTP_PASSWORD=<app password>`, `MAIL_FROM=HomeMatch <you@gmail.com>`.
+   For a real launch use **Amazon SES** (SMTP endpoint `email-smtp.ap-south-1.amazonaws.com`) with a verified domain.
+2. **Redis (OTP expiry with TTL).** AWS **ElastiCache for Redis** (or `sudo apt install redis-server` on one EC2, bound to the private IP, reachable only from your app servers).
+   `.env`: `REDIS_URL=redis://<endpoint>:6379/0`, then `pip install -r requirements-extra.txt`. Without Redis the SQL table `otp_codes` does the same job.
+3. **OTP secret.** `.env`: `OTP_SECRET=<long random string>` (`python -c "import secrets;print(secrets.token_hex(32))"`). Changing it invalidates any code that is in flight.
+4. **SMS (optional).** Create a Twilio account and set `TWILIO_SID`, `TWILIO_TOKEN`, `TWILIO_FROM`. SMS to Indian numbers also needs DLT registration; until then users can choose email.
+5. **Test.** Open the site -> Log in -> "Forgot password?". For a quick demo without SMTP you can set `OTP_DEV_ECHO=1` and read the code with
+   `sudo journalctl -u homematch | grep dev.message`. Switch it back to `0` before real users arrive.
+6. **Google and Facebook buttons** appear when `GOOGLE_CLIENT_ID/SECRET` or `FACEBOOK_CLIENT_ID/SECRET` are set. Redirect URI to register:
+   `https://yourdomain/api/auth/oauth/google/callback` (and `.../facebook/callback`). Set `PUBLIC_URL=https://yourdomain`.

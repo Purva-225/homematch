@@ -1,4 +1,4 @@
-import { h, field, select, money, toast, cap, bar } from "../ui.js";
+import { h, field, select, money, toast, cap, bar , passwordRules } from "../ui.js";
 import { get, post, patch } from "../api.js";
 import { S } from "../state.js";
 
@@ -10,7 +10,8 @@ export async function profile({ user, refresh }) {
   const wf = p ? { bio: h("textarea", { value: p.bio, maxlength: 300 }), sal: h("input", { type: "number", min: 1000, step: 100, value: p.expected_salary }),
     exp: h("input", { type: "number", min: 0, max: 40, value: p.experience }), shift: select(S.meta.shifts, p.shift), lang: h("input", { value: p.languages }) } : null;
   if (wf) wf.bio.value = p.bio;
-  const old = h("input", { type: "password", autocomplete: "current-password" }), nw = h("input", { type: "password", autocomplete: "new-password", minlength: 6 });
+  const old = h("input", { type: "password", autocomplete: "current-password" }), nw = h("input", { type: "password", autocomplete: "new-password" });
+  const pwRules = passwordRules(nw, () => me.email);
   const save = async () => {
     try {
       await patch("/me", { name: name.value, phone: phone.value, city: city.value, area: area.value });
@@ -24,7 +25,7 @@ export async function profile({ user, refresh }) {
         h("div", { class: "fields" }, field("City", city), field("Area", area)),
         wf ? [field("Short bio", wf.bio), h("div", { class: "fields" }, field("Expected salary / month", wf.sal), field("Experience (years)", wf.exp), field("Shift", wf.shift)), field("Languages", wf.lang)] : null,
         h("button", { class: "btn gold", onClick: save }, "Save changes")),
-      h("section", { class: "card stack" }, h("h2", null, "Change password"), field("Current password", old), field("New password", nw),
-        h("button", { class: "btn", onClick: async () => { try { await post("/me/password", { old: old.value, new: nw.value }); toast("Password changed"); old.value = nw.value = ""; } catch (e) { toast(e.message, true); } } }, "Update password"),
+      h("section", { class: "card stack" }, h("h2", null, "Change password"), field("Current password", old), field("New password", nw), pwRules.el,
+        h("button", { class: "btn", onClick: async () => { try { await post("/me/password", { old: old.value, new: nw.value }); toast("Password changed. Other devices were signed out."); old.value = nw.value = ""; pwRules.ok(); } catch (e) { toast(e.message, true); } } }, "Update password"),
         p ? h("p", { class: "muted" }, "Verification: ", h("span", { class: "badge " + (p.verified === "verified" ? "ok" : "warn") }, p.verified === "verified" ? "✔ verified" : p.verified)) : null)));
 }

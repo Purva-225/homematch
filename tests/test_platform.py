@@ -10,24 +10,24 @@ def test_token_auth_scopes_and_acl(app):
     _, wid = signup(app, "worker", 1, skill="cook")
     c, _ = signup(app, "customer", 1)
     anon = app.test_client()
-    r = anon.post("/api/auth/token", json=dict(email="customer1@t.in", password="secret1", scopes=["worker:search"]))
+    r = anon.post("/api/auth/token", json=dict(email="customer1@t.in", password="Secret@123", scopes=["worker:search"]))
     assert r.status_code == 200 and r.json["scopes"] == ["worker:search"]
     bearer = {"Authorization": "Bearer " + r.json["access_token"]}
     assert anon.get("/api/workers?skill=cook", headers=bearer).status_code == 200          # scope granted
     assert anon.post("/api/bookings", json=dict(worker_id=wid, shift="morning", salary=9000), headers=bearer).status_code == 403  # scope missing
     assert anon.get("/api/workers", headers={"Authorization": "Bearer garbage"}).status_code == 401
     # a customer can never get an admin permission, whatever scopes they request
-    r = anon.post("/api/auth/token", json=dict(email="customer1@t.in", password="secret1", scopes=["admin:manage"]))
+    r = anon.post("/api/auth/token", json=dict(email="customer1@t.in", password="Secret@123", scopes=["admin:manage"]))
     assert r.json["scopes"] == []
     assert c.get("/api/admin/overview").status_code == 403
 
 
 def test_token_dies_when_password_changes(app):
     c, _ = signup(app, "customer", 2)
-    tok = app.test_client().post("/api/auth/token", json=dict(email="customer2@t.in", password="secret1")).json["access_token"]
+    tok = app.test_client().post("/api/auth/token", json=dict(email="customer2@t.in", password="Secret@123")).json["access_token"]
     h = {"Authorization": "Bearer " + tok}
     assert app.test_client().get("/api/notifications", headers=h).status_code == 200
-    assert c.post("/api/me/password", json=dict(old="secret1", new="newpass9"), headers=H).status_code == 200
+    assert c.post("/api/me/password", json=dict(old="Secret@123", new="Newpass@456"), headers=H).status_code == 200
     assert app.test_client().get("/api/notifications", headers=h).status_code == 401
 
 
@@ -87,7 +87,7 @@ def test_google_sso_flow_mocked(app, monkeypatch):
     r = c.get("/api/auth/oauth/google/start?role=worker"); state = r.location.split("state=")[1].split("&")[0]
     with mock.patch("app.oauth.requests.post") as post, mock.patch("app.oauth.requests.get") as get:
         post.return_value.json.return_value = {"access_token": "t"}
-        get.return_value.json.return_value = {"email": "sso@t.in", "email_verified": True, "name": "Sso User"}
+        get.return_value.json.return_value = {"sub": "g-1", "email": "sso@t.in", "email_verified": True, "name": "Sso User"}
         assert c.get(f"/api/auth/oauth/google/callback?code=x&state={state}").status_code == 302
     me = c.get("/api/auth/me").json["user"]
     assert me["email"] == "sso@t.in" and me["role"] == "worker"

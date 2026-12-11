@@ -4,7 +4,7 @@
 #   Grafana: http://localhost:3000 (admin / admin) -> add Prometheus data source http://prometheus:9090
 x-app: &app
   build: .
-  depends_on: {db: {condition: service_healthy}, mq: {condition: service_healthy}}
+  depends_on: {db: {condition: service_healthy}, mq: {condition: service_healthy}, redis: {condition: service_healthy}}
   environment: &env
     DATABASE_URL: mysql://hm:hm@db:3306/homematch
     SECRET_KEY: local-dev-secret-change-me
@@ -13,6 +13,8 @@ x-app: &app
     RABBITMQ_URL: amqp://guest:guest@mq:5672/%2F
     METRICS_TOKEN: change-me-metrics-token
     WEB_CONCURRENCY: "2"
+    REDIS_URL: redis://redis:6379/0
+    OTP_DEV_ECHO: "1"                  # local demo: codes appear in `docker compose logs`. Remove for real use.
 services:
   db:
     image: mysql:8.4
@@ -20,6 +22,9 @@ services:
     command: --character-set-server=utf8mb4 --transaction-isolation=READ-COMMITTED --max-connections=300
     healthcheck: {test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot"], interval: 5s, retries: 20}
     volumes: [dbdata:/var/lib/mysql]
+  redis:
+    image: redis:7-alpine
+    healthcheck: {test: ["CMD", "redis-cli", "ping"], interval: 5s, retries: 12}
   mq:
     image: rabbitmq:3.13-management
     healthcheck: {test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"], interval: 10s, retries: 12}

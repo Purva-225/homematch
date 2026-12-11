@@ -108,3 +108,43 @@ class EncryptedString(TypeDecorator):
 
     def process_result_value(self, value, dialect):
         return decrypt(value) if value else value
+
+
+# ------------------------------------------------------------------ password policy
+COMMON_PASSWORDS = {"password", "password1", "password123", "12345678", "123456789", "1234567890", "qwerty123", "qwertyuiop",
+                    "iloveyou", "admin123", "welcome1", "letmein123", "abc12345", "homematch", "homematch1", "india123",
+                    "passw0rd", "p@ssw0rd", "p@ssword1", "11111111", "00000000", "asdfghjkl", "football1", "monkey123"}
+SPECIALS = "!@#$%^&*()-_=+[]{};:,.<>/?~|\\'\"`"
+
+
+def password_problems(pw, email="", name=""):
+    """Return a list of unmet rules (empty list = strong enough). Same rules are shown live in the UI."""
+    pw = pw or ""
+    bad = []
+    if not 8 <= len(pw) <= 64:
+        bad.append("8 to 64 characters")
+    if not any(c.islower() for c in pw):
+        bad.append("a lowercase letter")
+    if not any(c.isupper() for c in pw):
+        bad.append("an uppercase letter")
+    if not any(c.isdigit() for c in pw):
+        bad.append("a number")
+    if not any(c in SPECIALS for c in pw):
+        bad.append("a special character such as ! @ # $ %")
+    low = pw.lower()
+    if low in COMMON_PASSWORDS or low.replace("@", "a").replace("0", "o") in COMMON_PASSWORDS:
+        bad.append("not a common password")
+    local = (email or "").split("@")[0].lower()
+    parts = [x for x in [local] + (name or "").lower().split() if len(x) >= 4]
+    if any(x in low for x in parts):
+        bad.append("not contain your name or email")
+    return bad
+
+
+def check_password(pw, email="", name=""):
+    """Raise ValueError with a friendly message when the password is weak."""
+    bad = password_problems(pw, email, name)
+    if bad:
+        raise ValueError("Password needs: " + ", ".join(bad) + ".")
+
+fingerprint = _fingerprint          # public name: also stored in the cookie session so a password change logs out other devices

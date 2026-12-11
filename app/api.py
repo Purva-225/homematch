@@ -13,7 +13,8 @@ from .extensions import db
 from .models import (User, WorkerProfile, Booking, Payment, Review, Message, Ticket, Notification, Favorite,
                      OPEN, PENDING, HOLDING)
 from . import services as sv
-from .security import can, issue_token, verify_token, ACCESS_TTL
+from .security import can, issue_token, verify_token, fingerprint, ACCESS_TTL
+from . import otp, passwords, delivery, mq
 from .observability import log_event
 from flask import g
 from .ml import models, knn_rank, kmeans_segments, coords, AREAS, SKILLS, km
@@ -35,6 +36,8 @@ def me():
     uid = session.get("uid")
     u = db.session.get(User, uid) if uid else None
     u = u if u and u.active else None
+    if u and "fp" in session and session["fp"] != fingerprint(u):
+        u = None                          # password changed elsewhere: this old session is signed out
     g.uid = u.id if u else None
     return u
 
@@ -138,7 +141,8 @@ def s_booking(b, viewer):
 @api.get("/meta")
 def meta():
     return jsonify(areas={c: list(a) for c, a in AREAS.items()}, skills=SKILLS, shifts=["morning", "evening", "fullday"],
-                   demo=False, oauth=bool(os.getenv("GOOGLE_CLIENT_ID") and os.getenv("GOOGLE_CLIENT_SECRET")))
+                   demo=False, oauth=[p for p in ("google", "facebook") if os.getenv(p.upper() + "_CLIENT_ID") and os.getenv(p.upper() + "_CLIENT_SECRET")],
+                   password_rules=[dict(id=i, label=l) for i, l in passwords.RULES])
 
 
 @api.get("/stats")
@@ -165,8 +169,11 @@ def register():
     email, pw, role = (d.get("email") or "").strip().lower(), d.get("password") or "", d.get("role")
     if role not in ("customer", "worker"):
         return jsonify(error="Choose customer or worker."), 400
-    if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email) or len(pw) < 6 or len((d.get("name") or "").strip()) < 2:
-        return jsonify(error="Enter your name, a valid email and a password of 6+ characters."), 400
+    if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email) or len((d.get("name") or "").strip()) < 2:
+        return jsonify(error="Enter your name and a valid email address."), 400
+    bad = passwords.failures(pw, email)
+    if bad:
+        return jsonify(error=passwords.message(bad), rules=bad), 400
     if db.session.scalar(select(User.id).where(User.email == email)):
         return jsonify(error="This email is already registered. Try logging in."), 409
     city = d.get("city") if d.get("city") in AREAS else "Pune"
@@ -184,7 +191,7 @@ def register():
                                      shift=d.get("shift") if d.get("shift") in ("morning", "evening", "fullday") else "fullday",
                                      bio=(d.get("bio") or "")[:300]))
     db.session.commit()
-    session["uid"] = u.id
+    session["uid"], session["fp"] = u.id, fingerprint(u)
     return jsonify(user=s_user(u))
 
 
@@ -202,7 +209,7 @@ def login():
         log_event("auth.login_failed", level="warning", ip=request.remote_addr)
         return jsonify(error="Wrong email or password."), 401
     session.clear()
-    session["uid"] = u.id
+    session["uid"], session["fp"] = u.id, fingerprint(u)
     session.permanent = True
     log_event("auth.login", uid=u.id, role=u.role)
     return jsonify(user=s_user(u))
@@ -223,6 +230,62 @@ def token():
     tok, scopes = issue_token(u, d.get("scopes") if isinstance(d.get("scopes"), list) else None)
     log_event("auth.token_issued", uid=u.id, scopes=len(scopes))
     return jsonify(access_token=tok, token_type="Bearer", expires_in=ACCESS_TTL, scopes=scopes)
+
+
+def _throttle(key, limit, window=3600):
+    now = time.time()
+    _tries[key] = [t for t in _tries[key] if now - t < window]
+    if len(_tries[key]) >= limit:
+        return True
+    _tries[key].append(now)
+    return False
+
+
+@api.post("/auth/forgot")
+def forgot():
+    """Step 1 of password recovery. The answer is identical whether or not the email has an account."""
+    d = body()
+    email = (d.get("email") or "").strip().lower()
+    if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+        return jsonify(error="Enter a valid email address."), 400
+    if _throttle(f"forgot|{request.remote_addr}", 10):
+        return jsonify(error="Too many requests from this network. Try again later."), 429
+    code, res = otp.issue(email, "reset")
+    if not res.ok:
+        return jsonify(error=f"Please wait {res.retry_after} seconds before asking for another code.", retry_after=res.retry_after), 429
+    u = db.session.scalar(select(User).where(User.email == email))
+    if u and u.active:
+        channel = "sms" if d.get("channel") == "sms" and u.phone else "email"
+        mq.publish_message(delivery.otp_job(channel, u.phone if channel == "sms" else u.email, code, otp.TTL // 60))
+    log_event("otp.issued", known=bool(u))
+    return jsonify(ok=True, resend_after=otp.COOLDOWN, expires_in=otp.TTL,
+                   message="If an account exists for that email, we have sent a 6-digit code to its email or phone.")
+
+
+@api.post("/auth/reset")
+def reset_password():
+    """Step 2: the code plus a new strong password. The code works once, for 5 minutes, for 3 guesses."""
+    d = body()
+    email, code, new = (d.get("email") or "").strip().lower(), d.get("otp") or "", d.get("new_password") or ""
+    if _throttle(f"reset|{request.remote_addr}", 30):
+        return jsonify(error="Too many attempts from this network. Try again later."), 429
+    bad = passwords.failures(new, email)
+    if bad:                                          # checked first, so a weak password does not burn a code attempt
+        return jsonify(error=passwords.message(bad), rules=bad), 400
+    res = otp.verify(email, "reset", code)
+    if res == "locked":
+        log_event("otp.locked", level="warning")
+        return jsonify(error="Too many wrong codes. This code is no longer valid. Please request a new one.", code="locked"), 400
+    u = db.session.scalar(select(User).where(User.email == email)) if res == "ok" else None
+    if res != "ok" or not u or not u.active:
+        log_event("otp.rejected", level="warning")
+        return jsonify(error="That code is wrong or has expired.", code="invalid"), 400
+    u.password_hash = generate_password_hash(new)
+    db.session.commit()
+    session.clear()
+    log_event("auth.password_reset", uid=u.id)
+    mq.publish_message(delivery.password_changed_job(u.email))
+    return jsonify(ok=True)
 
 
 @api.post("/auth/logout")
@@ -257,10 +320,17 @@ def update_me(u):
 @need()
 def change_pw(u):
     d = body()
-    if not check_password_hash(u.password_hash, d.get("old") or "") or len(d.get("new") or "") < 6:
-        return jsonify(error="Old password is wrong or the new one is shorter than 6 characters."), 400
+    if not check_password_hash(u.password_hash, d.get("old") or ""):
+        return jsonify(error="Your current password is wrong."), 400
+    bad = passwords.failures(d.get("new"), u.email)
+    if bad:
+        return jsonify(error=passwords.message(bad), rules=bad), 400
     u.password_hash = generate_password_hash(d["new"])
     db.session.commit()
+    if not getattr(g, "token_scopes", None):
+        session["fp"] = fingerprint(u)    # keep THIS device signed in; every other device and token is signed out
+    log_event("auth.password_changed", uid=u.id)
+    mq.publish_message(delivery.password_changed_job(u.email))
     return jsonify(ok=True)
 
 

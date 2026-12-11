@@ -132,3 +132,30 @@ class Favorite(db.Model):
     __tablename__ = "favorites"
     customer_id = db.Column(db.Integer, db.ForeignKey("users.id"), primary_key=True)
     worker_id = db.Column(db.Integer, db.ForeignKey("users.id"), primary_key=True)
+
+
+class OtpCode(db.Model):
+    """Fallback OTP store (used when Redis is not configured). Only an HMAC of the code is stored, never the code.
+    `subject` is itself an HMAC of the email, so this table holds no emails either. One live row per subject+purpose:
+    issuing a new code overwrites the old one, so only the latest code can ever be valid."""
+    __tablename__ = "otp_codes"
+    id = db.Column(db.Integer, primary_key=True)
+    subject = db.Column(db.String(64), nullable=False)
+    purpose = db.Column(db.String(24), nullable=False)
+    code_hash = db.Column(db.String(64), nullable=False)
+    attempts = db.Column(db.Integer, default=0, nullable=False)
+    expires_at = db.Column(db.DateTime, nullable=False)
+    sent_at = db.Column(db.DateTime, nullable=False)
+    window_start = db.Column(db.DateTime, nullable=False)
+    sends = db.Column(db.Integer, default=1, nullable=False)
+    __table_args__ = (db.UniqueConstraint("subject", "purpose", name="uq_otp_subject_purpose"),)
+
+
+class OAuthIdentity(db.Model):
+    """Links a user to an account at Google / Facebook. Login by provider id, never by an unverified email."""
+    __tablename__ = "oauth_identities"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    provider = db.Column(db.String(16), nullable=False)
+    subject = db.Column(db.String(64), nullable=False)
+    __table_args__ = (db.UniqueConstraint("provider", "subject", name="uq_oauth_provider_subject"),)

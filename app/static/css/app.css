@@ -258,3 +258,13 @@ main .stack>.tabs{border-color:var(--page-line)}main .stack>.tabs button{color:v
 .cat.tilt{transform:perspective(700px) rotateX(var(--rx)) rotateY(var(--ry)) translate(var(--tx),var(--ty))}
 .cat.tilt:hover{transform:perspective(700px) rotateX(var(--rx)) rotateY(var(--ry)) translate(var(--tx),var(--ty)) translateY(-3px)}
 .cat.tilt.live{box-shadow:0 18px 34px -14px rgba(255,46,147,.5),0 8px 18px -8px rgba(0,0,0,.45)}
+
+/* ---- forgot password / OTP / password rules ---- */
+.pwrules{list-style:none;margin:.2rem 0 .3rem;padding:0;display:grid;gap:.2rem;font:500 .8rem var(--font);color:var(--ink2)}
+.pwrules li{display:flex;gap:.45rem;align-items:center}.pwrules .tick{width:1rem;text-align:center;font-weight:700}
+.pwrules li.ok{color:#0d7a55}.pwrules li.ok .tick{color:#0d9f6e}
+.forgot-link{font:600 .85rem var(--font);color:var(--pink-ink);justify-self:start}
+.divider{display:flex;align-items:center;gap:.7rem;margin:.2rem 0;font:500 .78rem var(--font)}
+.divider::before,.divider::after{content:"";flex:1;height:1px;background:var(--line,#e2e5f3)}
+input.otp{font:700 1.6rem/1 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.55em;text-align:center;padding-left:.9em}
+dialog form .badge.bad[role=alert]{display:block;white-space:normal;border-radius:12px;padding:.55rem .8rem;font-size:.8rem;line-height:1.35}
