@@ -1,4 +1,5 @@
 import os
+import click
 from flask import Flask, jsonify, render_template, request
 from sqlalchemy import select, func, text
 from .config import Config
@@ -63,6 +64,19 @@ def create_app(config=None):
     def consume_cmd():
         """Run the message-queue consumer (needed for MQ_BACKEND=rabbitmq or kafka)."""
         mq.run_consumer(app)
+
+    @app.cli.command("train-models")
+    @click.option("--rows", default=4000, show_default=True, help="size of the simulated pay data")
+    @click.option("--seed", default=7, show_default=True)
+    @click.option("--quick", is_flag=True, help="skip hyper-parameter search (about 10 s instead of 30 s)")
+    def train_models_cmd(rows, seed, quick):
+        """Re-train the six salary models and write app/ml_artifacts/salary_engine.json."""
+        from .salary_engine import SalaryEngine
+        eng = SalaryEngine.train(n=rows, seed=seed, tune=not quick, log=click.echo)
+        size = eng.save()
+        click.echo(f"champion: {eng.champion}   saved {size // 1024} KB   in {eng.report['train_seconds']} s")
+        for b in eng.report["leaderboard"]:
+            click.echo(f"  {b['name']:26s} test RMSE Rs{b['test_rmse']:>7.0f}   R2 {b['test_r2']:.3f}")
 
     @app.cli.command("encrypt-phones")
     def encrypt_phones_cmd():

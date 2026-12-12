@@ -75,6 +75,13 @@ async function togglePanel(btn, dot) {
 async function route() {
   const my = ++token;
   document.querySelector(".panel")?.remove();
+  if (location.hash.startsWith("#/ml")) {
+    const m = await import("./pages/mllab.js");
+    if (my !== token) return;
+    app.replaceChildren(m.default({ loggedIn: !!S.user }));
+    document.title = "How our pricing AI works · HomeMatch"; window.scrollTo(0, 0);
+    return;
+  }
   if (location.hash.startsWith("#/architecture")) {
     const m = await import("./pages/architecture.js");
     if (my !== token) return;

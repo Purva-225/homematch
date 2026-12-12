@@ -120,7 +120,7 @@ def create_booking(cust, data):
                 duplicate=bool(db.session.execute(select(Booking.id).where(
                     Booking.customer_id == cust.id, Booking.worker_id == wid, Booking.status.in_(OPEN))).first()),
                 queue_len=queue_length(wid),
-                fair=models().fair_salary(wp.skill, wp.experience, max(wp.rating or 0, 3.8), wp.user.city),
+                fair=models().fair_for_profile(wp, wp.user, rating=max(wp.rating or 0, 3.8)),
                 recent=db.session.scalar(select(func.count()).select_from(Booking).where(
                     Booking.customer_id == cust.id, Booking.created_at >= rules.one_hour_ago())) or 0)
         try:

@@ -107,7 +107,7 @@ def seed(app):
             area = r.choice(list(AREAS[city]))
             lat, lng = coords(city, area)
             exp = min(25, max(0, int(r.gauss(6, 4))))
-            fair = m.fair_salary(sk, exp, r.uniform(3.8, 4.8), city)
+            fair = m.fair_salary(sk, exp, r.uniform(3.8, 4.8), city, area=area)
             u = User(role="worker", name=f"{first} {last}", email=email(first, last), phone=_phone(r), password_hash=locked(),
                      city=city, area=area, lat=lat + r.uniform(-.012, .012), lng=lng + r.uniform(-.012, .012),
                      created_at=datetime.utcnow() - timedelta(days=r.randint(20, 500)))

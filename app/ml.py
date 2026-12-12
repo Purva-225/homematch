@@ -1,19 +1,13 @@
-"""From-scratch ML used by the product: LinearRegression(GD) -> fair salary, LogisticRegression(GD) -> chance a
-worker accepts an offer, KNN -> ranked matches, K-Means -> worker segments. NumPy only; trains in <1s at start."""
+"""From-scratch ML used by the product.
+  Fair salary  -> salary_engine.py (Lasso selects features, Ridge explains drivers, Polynomial draws the experience curve,
+                  Decision Tree gives the rules, Random Forest gives the range, Gradient Boosting gives the sharpest price)
+  Accept chance -> LogisticRegression (gradient descent) here
+  Matches      -> KNN ranking, Worker segments -> K-Means. NumPy only."""
 import math
 import numpy as np
-
-SKILLS = ["maid", "cook", "cleaner", "babysitter", "driver"]
-BASE = {"maid": 7000, "cook": 9000, "cleaner": 6500, "babysitter": 10000, "driver": 12500}
-CITY_BUMP = {"Mumbai": 1.18, "Pune": 1.0, "Sangli": 0.82}
-AREAS = {
-    "Pune": {"Kothrud": (18.5074, 73.8077), "Baner": (18.5590, 73.7868), "Hinjewadi": (18.5912, 73.7389),
-             "Wakad": (18.5987, 73.7607), "Viman Nagar": (18.5679, 73.9143), "Hadapsar": (18.5089, 73.9260),
-             "Aundh": (18.5580, 73.8075), "Kharadi": (18.5515, 73.9400)},
-    "Mumbai": {"Andheri": (19.1136, 72.8697), "Bandra": (19.0596, 72.8295), "Powai": (19.1176, 72.9060),
-               "Borivali": (19.2307, 72.8567), "Thane": (19.2183, 72.9781)},
-    "Sangli": {"Vishrambag": (16.8524, 74.5815), "Miraj": (16.8300, 74.6400), "Madhavnagar": (16.8700, 74.5600)},
-}
+from functools import lru_cache
+from .salary_data import SKILLS, BASE, CITY_BUMP, AREAS, one_row
+from .salary_engine import engine, INFO
 
 
 def km(a, b):
@@ -25,31 +19,6 @@ def km(a, b):
 
 def coords(city, area):
     return AREAS.get(city, {}).get(area) or next(iter(AREAS.get(city, AREAS["Pune"]).values()))
-
-
-def _onehot(skill):
-    return [1.0 if skill == s else 0.0 for s in SKILLS]
-
-
-def _feat(skill, exp, rating, city):
-    return _onehot(skill) + [exp, rating, CITY_BUMP.get(city, 1.0)]
-
-
-class LinearRegressionGD:
-    def fit(self, X, y, lr=0.05, iters=1500):
-        self.mu, self.sd = X.mean(0), X.std(0) + 1e-9
-        Z = (X - self.mu) / self.sd
-        self.ym = y.mean()
-        self.w, self.b = np.zeros(Z.shape[1]), 0.0
-        yc = (y - self.ym) / 1000
-        for _ in range(iters):
-            err = Z @ self.w + self.b - yc
-            self.w -= lr * (Z.T @ err) / len(y)
-            self.b -= lr * err.mean()
-        return self
-
-    def predict(self, X):
-        return ((X - self.mu) / self.sd) @ self.w * 1000 + self.b * 1000 + self.ym
 
 
 class LogisticRegressionGD:
@@ -71,16 +40,6 @@ class Models:
     def __init__(self, seed=7):
         r = np.random.default_rng(seed)
         n = 1500
-        skills = r.choice(SKILLS, n)
-        cities = r.choice(list(CITY_BUMP), n, p=[.3, .5, .2])
-        exp = r.integers(0, 16, n)
-        rating = np.clip(r.normal(4.0, .5, n), 2.5, 5.0)
-        X = np.array([_feat(s, e, q, c) for s, e, q, c in zip(skills, exp, rating, cities)])
-        sal = np.array([BASE[s] * CITY_BUMP[c] + e * 280 + (q - 3.8) * 900 for s, c, e, q in zip(skills, cities, exp, rating)])
-        sal += r.normal(0, 450, n)
-        self.salary = LinearRegressionGD().fit(X, sal)
-        resid = np.sqrt(np.mean((self.salary.predict(X) - sal) ** 2))
-        self.rmse = float(resid)
         # acceptance: offered/expected ratio, rating, distance, queue length
         ratio = r.uniform(.6, 1.4, n)
         dist = r.uniform(0, 20, n)
@@ -90,13 +49,33 @@ class Models:
         y = (r.random(n) < 1 / (1 + np.exp(-z))).astype(float)
         self.accept = LogisticRegressionGD().fit(np.c_[ratio, dist, queue, rt], y)
 
-    def fair_salary(self, skill, exp, rating, city):
-        v = float(self.salary.predict(np.array([_feat(skill, exp, rating, city)]))[0])
-        return int(round(max(4000, v) / 100) * 100)
+    # ---- fair salary (six-model engine)
+    @property
+    def rmse(self):
+        """Typical error of the headline price on workers the models never saw (rupees)."""
+        rep = engine().report
+        return next(b["test_rmse"] for b in rep["leaderboard"] if b["key"] == rep["champion"])
+
+    def estimate(self, skill, exp, rating, city, area=None, jobs_done=None, verified=True, languages=2, bio_len=120, explain=True):
+        return _estimate(skill, city, int(exp), round(float(rating), 2), area, None if jobs_done is None else int(jobs_done), bool(verified), int(languages), int(bio_len), explain)
+
+    def fair_salary(self, skill, exp, rating, city, **kw):
+        return self.estimate(skill, exp, rating, city, explain=False, **kw)["salary"]
+
+    def fair_for_profile(self, p, user, rating=None):
+        """Fair salary for a stored worker: uses everything we know about them."""
+        langs = len([x for x in (p.languages or "").split(",") if x.strip()]) or 1
+        return self.estimate(p.skill, p.experience or 0, rating if rating is not None else (p.rating or 4.0), user.city, area=getattr(user, "area", None),
+                             jobs_done=p.jobs_done or 0, verified=(p.verified == "verified"), languages=langs, bio_len=len(p.bio or ""), explain=False)["salary"]
 
     def accept_prob(self, offered, expected, dist_km, queue, rating):
         p = float(self.accept.proba(np.array([[offered / max(expected, 1), dist_km, queue, rating or 4.0]]))[0])
         return round(p, 2)
+
+
+@lru_cache(maxsize=4096)
+def _estimate(skill, city, exp, rating, area, jobs, verified, languages, bio_len, explain):
+    return engine().estimate(one_row(skill, city, exp, rating, area=area, jobs_done=jobs, verified=verified, languages=languages, bio_len=bio_len), explain=explain)
 
 
 def knn_rank(workers, want_skill, cust_xy, budget, want_shift, k=None):

@@ -45,7 +45,7 @@ export default function landing({ onAuth }) {
   let t;
   const run = () => { clearTimeout(t); t = setTimeout(async () => {
     try { const r = await get(`/estimate?skill=${sk.value}&city=${cs.value}&experience=${exp.value}&rating=4.2`);
-      out.textContent = money(r.salary) + " / month"; sub.textContent = `${exp.value} years of experience · typical range ${money(r.low)} to ${money(r.high)}`; } catch { /* offline */ }
+      out.textContent = money(r.salary) + " / month"; sub.replaceChildren(`${exp.value} years of experience · typical range ${money(r.low)} to ${money(r.high)} · best of 6 models. `, h("a", { href: "#/ml" }, "How is this calculated?")); } catch { /* offline */ }
   }, 120); };
   [sk, cs, exp].forEach((e) => e.addEventListener("input", run)); run();
 
@@ -83,7 +83,7 @@ export default function landing({ onAuth }) {
         h("div", { class: "card" }, h("h3", null, "Search by what matters"), h("p", { class: "muted" }, "Skill, area, shift and budget. See the match score and the chance a worker will say yes.")),
         h("div", { class: "card" }, h("h3", null, "Pay safely"), h("p", { class: "muted" }, "Money stays held until you confirm the work. If something goes wrong, support can refund or split it.")),
         h("div", { class: "card" }, h("h3", null, "Fair when it is busy"), h("p", { class: "muted" }, "Many families want the same worker? Requests line up in order. The worker chooses, and nobody is double-booked."))),
-      h("p", { class: "muted", style: "margin-top:2.4rem;text-align:center" }, "HomeMatch · Verified domestic help across Maharashtra · ", h("a", { href: "#/architecture" }, "How it is built"))));
+      h("p", { class: "muted", style: "margin-top:2.4rem;text-align:center" }, "HomeMatch · Verified domestic help across Maharashtra · ", h("a", { href: "#/architecture" }, "How it is built"), " · ", h("a", { href: "#/ml" }, "How our pricing AI works"))));
 }
 
 const PROVIDER_NAME = { google: "Google", facebook: "Facebook" };

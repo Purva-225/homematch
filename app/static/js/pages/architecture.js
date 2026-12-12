@@ -73,7 +73,7 @@ const SECTIONS = [
       ["Consistency vs availability", "Consistency for money and bookings, availability for notifications and browsing.", "During a database failure, payments stop instead of guessing."],
       ["SQL vs in-memory", "SQL (MySQL) is the source of truth for everything.", "A database read is slower than memory. A cache such as Redis can be added for hot reads like search results, with a short expiry."],
       ["Thought process", "Start simple (one database, stateless servers), measure with metrics, then add queues and caches where the numbers show pain.", "We do not pre-build for traffic we do not have yet."],
-      ["Accuracy", "The salary and match models use plain, explainable maths and show a range and a match score, not a single magic number.", "A larger model could be a little more accurate but is harder to explain to a customer or a worker."]] },
+      ["Accuracy", "Six salary models compete under cross-validation and the best one sets the price. We always show a range, and a small decision tree explains why (see the pricing AI page, #/ml).", "The most accurate model (gradient boosting) is harder to explain than a straight line, so the explanation comes from a separate readable tree and from Ridge price drivers."]] },
 ];
 
 const table = (rows) => h("div", { class: "tbl-wrap" }, h("table", { class: "arch-table" },

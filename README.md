@@ -41,7 +41,22 @@ DATABASE_URL=mysql://user:pass@127.0.0.1/homematch_test pytest -q
 (With the `FOR UPDATE` lines removed, the 40-request test fails — 16 requests got through a limit of 12 — so the locks are really doing the work.)
 
 ## ML inside the product
-Linear Regression (gradient descent) → fair salary · Logistic Regression (GD) → chance a worker accepts an offer · KNN-style ranking → match % · K-Means → worker segments in admin. All in `app/ml.py`, trained from synthetic data at start-up.
+**Fair salary: six algorithms, one job each** (all written from scratch in NumPy, `app/regress.py`; pipeline in `app/salary_engine.py`):
+
+| Algorithm | Job in the product |
+|---|---|
+| Lasso | Runs first. Drops variables that do not move pay (languages spoken, bio length), so the other models never see them. |
+| Ridge | Stable "price drivers" (rupees per year of experience, per +0.5 rating...) even though experience and jobs done are almost the same number. |
+| Polynomial | The curved experience curve ("your earning path"). |
+| Decision Tree | Readable rules, shown as "Why this price?" under every estimate. |
+| Random Forest | Interactions, and the price **range** (how much the trees disagree about this worker). |
+| Gradient Boosting | The sharpest estimate. The model with the lowest cross-validated error sets the headline price. |
+
+The old linear model is kept as the baseline, so the gain is measured (about 60% lower error on workers the models never saw). Open `#/ml` in the app ("How our pricing AI works") for the leaderboard and one piece of evidence per algorithm, and try all six on one worker.
+
+Data is **simulated** from a known pricing rule (`app/salary_data.py`), because there is no real pay data yet. Retrain any time, for example on real bookings later: `flask --app wsgi train-models` (about 20 s; `--quick` skips the tuning). It writes `app/ml_artifacts/salary_engine.json`, which the app loads in milliseconds. Commit that file.
+
+Other models in `app/ml.py`: Logistic Regression (GD) → chance a worker accepts an offer · KNN-style ranking → match % · K-Means → worker segments in admin.
 
 ## Deploy
 See **deploy/README.md** (AWS: RDS MySQL + EC2, or Elastic Beanstalk).

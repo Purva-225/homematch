@@ -153,13 +153,50 @@ def stats():
                    cities=len(AREAS))
 
 
+def _num(name, default, lo, hi, cast=float):
+    try:
+        return min(hi, max(lo, cast(request.args.get(name, default))))
+    except (TypeError, ValueError):
+        raise ValueError(name)
+
+
 @api.get("/estimate")
 def estimate():
-    sk, city = request.args.get("skill", "maid"), request.args.get("city", "Pune")
-    exp, rt = int(request.args.get("experience", 3)), float(request.args.get("rating", 4.0))
-    v = models().fair_salary(sk, exp, rt, city)
-    r = int(models().rmse)
-    return jsonify(salary=v, low=v - r, high=v + r)
+    """Fair monthly pay. The headline comes from the best of six models; the answer also carries a range, every model's
+    opinion and the decision tree's reasons. Facts we do not know (jobs done, ID verified...) are filled with typical values."""
+    try:
+        sk, city = request.args.get("skill", "maid"), request.args.get("city", "Pune")
+        exp, rt = _num("experience", 3, 0, 40, int), _num("rating", 4.0, 1.0, 5.0)
+    except ValueError as e:
+        return jsonify(error=f"Please check '{e}'."), 400
+    if sk not in SKILLS or city not in AREAS:
+        return jsonify(error="Unknown skill or city."), 400
+    area = request.args.get("area")
+    e = models().estimate(sk, exp, rt, city, area=area if area in AREAS[city] else None, verified=request.args.get("verified", "1") != "0")
+    return jsonify(salary=e["salary"], low=e["low"], high=e["high"], model=e["model"], model_name=e["model_name"], by_model=e["by_model"],
+                   why=e["why"], rmse=int(models().rmse))
+
+
+@api.get("/ml/report")
+def ml_report():
+    """Everything the 'How our pricing AI works' page shows: leaderboard and one piece of evidence per algorithm."""
+    from .salary_engine import engine, INFO, ORDER
+    rep = dict(engine().report)
+    rep["roles"] = [dict(key=k, **INFO[k]) for k in ORDER]
+    return jsonify(rep)
+
+
+@api.get("/ml/salary-path")
+def salary_path():
+    """How pay grows with experience for one skill and city (polynomial curve + boosted estimate with range)."""
+    from .salary_engine import engine
+    try:
+        sk, city, rt = request.args.get("skill", "maid"), request.args.get("city", "Pune"), _num("rating", 4.0, 1.0, 5.0)
+    except ValueError as e:
+        return jsonify(error=f"Please check '{e}'."), 400
+    if sk not in SKILLS or city not in AREAS:
+        return jsonify(error="Unknown skill or city."), 400
+    return jsonify(skill=sk, city=city, rating=rt, points=engine().path_curve(sk, city, rt))
 
 
 # ------------------------------------------------------------------ auth
@@ -398,7 +435,7 @@ def worker_detail(u, wid):
         return jsonify(error="Worker not found."), 404
     revs = db.session.scalars(select(Review).where(Review.worker_id == wid).order_by(Review.id.desc()).limit(10)).all()
     dist = round(km((u.lat, u.lng), (w.lat, w.lng)), 1) if u.lat else None
-    fair = models().fair_salary(w.profile.skill, w.profile.experience, w.profile.rating or 4.0, w.city)
+    fair = models().fair_for_profile(w.profile, w)
     br = dict(db.session.execute(select(Review.stars, func.count()).where(Review.worker_id == wid).group_by(Review.stars)).all())
     return jsonify(worker=s_worker(w, u, dist), fair_salary=fair, member_since=w.created_at.date().isoformat(),
                    breakdown={str(i): br.get(i, 0) for i in range(1, 6)}, review_count=sum(br.values()),
@@ -496,7 +533,7 @@ def work_dash(u):
               ("ID verified", p.verified == "verified")]
     return jsonify(profile=s_profile(p), trust=trust(p), requests=out, current=[s_booking(b, u) for b in cur],
                    checklist=[dict(label=l, done=d) for l, d in checks],
-                   fair_salary=models().fair_salary(p.skill, p.experience, p.rating or 4.0, u.city))
+                   fair_salary=models().fair_for_profile(p, u))
 
 
 def _tie_note(b, w):

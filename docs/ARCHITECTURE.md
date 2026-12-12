@@ -18,7 +18,11 @@
 | Google + Facebook login | OAuth with provider-id identities | `app/oauth.py` |
 | Trade-offs page | in-app explanation | `app/static/js/pages/architecture.js` (`#/architecture`) |
 
+## Pricing AI (fair salary)
+Six regression algorithms, each with a real job. Lasso selects features first; Ridge gives stable price drivers when features are correlated; Polynomial draws the experience curve; a small Decision Tree explains each price; Random Forest gives the price range from the spread of its trees (scaled so about 90% of unseen workers fall inside); Gradient Boosting (or whichever wins cross-validation) gives the headline price. Training is offline (`flask --app wsgi train-models`) and writes a JSON file; serving a price takes about 10 ms and uses NumPy only. API: `GET /api/estimate`, `GET /api/ml/report`, `GET /api/ml/salary-path`. Page: `#/ml`. Facts the caller does not know (jobs done, ID verified...) are filled with typical values: jobs done from experience, verified = yes, locality tier 1.
+
 ## Honest limits
+- The salary data is simulated from a known rule, so the error numbers show what each algorithm can learn in that setting, not accuracy on real Indian wages. Retrain on real bookings when you have them.
 - Real email needs SMTP settings (Gmail app password or AWS SES). Real SMS needs a gateway account (Twilio); Indian SMS also needs DLT registration. Until then use `OTP_DEV_ECHO=1` for a demo only.
 - Redis and the SQL fallback were tested (Redis through a fake server). Real Redis, SMTP, Twilio, Google and Facebook were not exercised against live services.
 - RabbitMQ/Kafka, Google SSO, CloudWatch, Grafana and the AWS load balancer/CDN were written to standard APIs but were **not run
