@@ -269,3 +269,41 @@ main .stack>.tabs{border-color:var(--page-line)}main .stack>.tabs button{color:v
 input.otp{font:700 1.6rem/1 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.55em;text-align:center;padding-left:.9em}
 dialog form .badge.bad[role=alert][hidden]{display:none}
 dialog form .badge.bad[role=alert]{display:block;white-space:normal;border-radius:12px;padding:.55rem .8rem;font-size:.8rem;line-height:1.35}
+
+/* ---- sign-in / recovery dialogs: app navy + warm brown, simple and roomy ---- */
+dialog.auth{max-width:min(94vw,440px);border:1px solid rgba(255,255,255,.10);
+  --card:#1a1530;--ink:#f6f1ee;--ink2:#c3b8bd;--line:rgba(255,255,255,.16);--field:rgba(255,255,255,.07);--pink-ink:#ff8cc3;
+  background:radial-gradient(420px 260px at 100% 0%,rgba(255,46,147,.20),transparent 65%),linear-gradient(155deg,#0e1540 0%,#251b3c 48%,#4a2d20 100%);
+  box-shadow:0 34px 90px -24px rgba(0,0,0,.75),0 0 0 1px rgba(214,150,100,.10) inset}
+dialog.auth .dlg{padding:1.9rem 1.9rem 1.7rem}
+dialog.auth header{margin-bottom:1.1rem}
+dialog.auth h2{font-size:1.45rem;color:#fff}
+dialog.auth .ib{background:rgba(255,255,255,.10);color:#fff}
+dialog.auth form,dialog.auth .stack{gap:1.1rem}
+dialog.auth label{color:var(--ink2);font-weight:500}
+dialog.auth input,dialog.auth select{background:var(--field);border:1px solid var(--line);color:#fff;border-radius:12px;padding:.8rem .95rem}
+dialog.auth input::placeholder{color:rgba(255,255,255,.35)}
+dialog.auth input:focus{border-color:#ff5aa8;box-shadow:0 0 0 3px rgba(255,46,147,.22);outline:0}
+dialog.auth input:-webkit-autofill{-webkit-text-fill-color:#fff;box-shadow:0 0 0 40px #2a2040 inset}
+dialog.auth .btn:not(.ghost):not(.sm){width:100%;justify-content:center;padding:.85rem 1rem;margin-top:.35rem}
+dialog.auth .btn.ghost{background:rgba(255,255,255,.06);border-color:var(--line);color:#fff}
+dialog.auth .btn.ghost:hover{background:rgba(255,255,255,.12)}
+dialog.auth .forgot-link{justify-self:center;align-self:center;text-align:center;margin-top:.35rem;color:#ffb28a}
+dialog.auth form>p.muted a,dialog.auth a{color:#ffb28a}
+dialog.auth .chip{background:rgba(255,255,255,.07);border-color:var(--line);color:#fff}
+dialog.auth .chip[aria-pressed=true]{background:rgba(255,46,147,.22);border-color:#ff5aa8}
+dialog.auth .row.sp{margin-top:.4rem;gap:.8rem;flex-wrap:wrap;align-items:center;justify-content:space-between}
+dialog.auth .divider{color:var(--ink2)}
+dialog.auth .badge.bad[role=alert]{background:rgba(229,72,77,.16);color:#ffb3b6;border:1px solid rgba(229,72,77,.35)}
+dialog.auth .pwrules{color:var(--ink2)}
+dialog.auth input.otp{text-align:center;letter-spacing:.5em;font-size:1.25rem}
+dialog.auth .pwrules li.ok{color:#5be3b0}dialog.auth .pwrules li.ok .tick{color:#5be3b0}
+dialog.auth form.stack,dialog.auth .dlg>div.stack,dialog.auth .dlg>div>.stack{row-gap:1.35rem}
+dialog.auth .btn:not(.ghost):not(.sm){margin-top:.9rem}
+dialog.auth .forgot-link{margin-top:.9rem;padding:.2rem .4rem}
+dialog.auth .chips{margin:.1rem 0 .2rem}
+dialog.auth form.stack,dialog.auth .dlg>div>.stack,dialog.auth .dlg>.stack{display:flex;flex-direction:column;gap:1.15rem}
+dialog.auth .stack>*+*{margin-top:0}
+dialog.auth .stack .btn:not(.ghost):not(.sm){margin-top:.7rem}
+dialog.auth .stack .forgot-link{align-self:center;margin-top:.5rem}
+dialog.auth .stack>.row{width:100%}

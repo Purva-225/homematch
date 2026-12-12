@@ -72,7 +72,7 @@ export function toast(msg, err = false) {
 
 /** modal(title, bodyNode, [{label, cls, run: async (close)=>{}}], {drawer}) */
 export function modal(title, body, actions = [], opts = {}) {
-  const d = h("dialog", { class: opts.drawer ? "drawer" : opts.wide ? "wide" : "", "aria-label": title || "Dialog" });
+  const d = h("dialog", { class: opts.drawer ? "drawer" : opts.wide ? "wide" : opts.auth ? "auth" : "", "aria-label": title || "Dialog" });
   const close = () => { d.close(); d.remove(); };
   const foot = h("div", { class: "row", style: "justify-content:flex-end" }, actions.map((a) => {
     const b = h("button", { class: "btn " + (a.cls || ""), type: "button", onClick: async () => {

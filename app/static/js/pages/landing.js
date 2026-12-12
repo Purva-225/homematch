@@ -189,9 +189,8 @@ function authDialog(mode, onAuth, startEmail = "") {
       box.replaceChildren(h("div", { class: "stack" },
         h("p", null, "Do you want to change the password?"),
         h("p", { class: "muted" }, "If yes, then proceed."),
-        h("div", { class: "row", style: "gap:1.1rem;flex-wrap:wrap;align-items:center" },
-          h("button", { class: "btn", type: "button", onClick: () => { recover.step = "newpw"; draw(); } }, "Yes, proceed"),
-          h("a", { href: "#", class: "forgot-link", onClick: (e) => { e.preventDefault(); recover.ticket = null; view = "auth"; reg = false; draw(); } }, "No, back to log in"))));
+        h("button", { class: "btn", type: "button", onClick: () => { recover.step = "newpw"; draw(); } }, "Yes, proceed"),
+        h("a", { href: "#", class: "forgot-link", onClick: (e) => { e.preventDefault(); recover.ticket = null; view = "auth"; reg = false; draw(); } }, "No, back to log in")));
       return;
     }
     if (recover.step === "newpw") {
@@ -216,5 +215,5 @@ function authDialog(mode, onAuth, startEmail = "") {
       h("p", null, "Your password was changed. For your safety you were signed out on all other devices."),
       h("button", { class: "btn", onClick: () => { view = "auth"; reg = false; startEmail = recover.email; draw(); } }, "Log in now")));
   }
-  dlg = modal("", box); draw();
+  dlg = modal("", box, [], { auth: true }); draw();
 }
