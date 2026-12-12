@@ -147,4 +147,26 @@ def check_password(pw, email="", name=""):
     if bad:
         raise ValueError("Password needs: " + ", ".join(bad) + ".")
 
+RESET_TICKET_TTL = 600
+
+
+def issue_reset_ticket(user):
+    """Given only after the OTP was verified. Bound to the email and to the current password hash,
+    so it stops working the moment the password is changed (single use, no storage needed)."""
+    return URLSafeTimedSerializer(current_app.config["SECRET_KEY"], salt="homematch.reset.v1").dumps({"e": user.email, "fp": _fingerprint(user)})
+
+
+def user_for_reset_ticket(ticket, email):
+    from .models import User
+    from .extensions import db
+    try:
+        data = URLSafeTimedSerializer(current_app.config["SECRET_KEY"], salt="homematch.reset.v1").loads(ticket or "", max_age=RESET_TICKET_TTL)
+    except (BadSignature, SignatureExpired):
+        return None
+    u = db.session.query(User).filter(User.email == data.get("e")).first()
+    if not u or not u.active or u.email != email or data.get("fp") != _fingerprint(u):
+        return None
+    return u
+
+
 fingerprint = _fingerprint          # public name: also stored in the cookie session so a password change logs out other devices

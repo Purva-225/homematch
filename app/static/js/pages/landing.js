@@ -110,6 +110,7 @@ function authDialog(mode, onAuth, startEmail = "") {
     const emailField = inp(f, "email", "Email", "email", { ac: "email", value: startEmail });
     const pwField = inp(f, "password", reg ? "Create a password" : "Password", "password", { ac: reg ? "new-password" : "current-password" });
     const rules = reg ? passwordRules(f.password, () => f.email.value) : null;
+    const fg = h("a", { href: "#", class: "forgot-link", hidden: true, onClick: (e) => { e.preventDefault(); startEmail = f.email.value; recover = { step: "request", email: f.email.value, channel: "email", wait: 0 }; view = "forgot"; draw(); } }, "Forgot your password? Reset it");
     const form = h("form", { class: "stack", onSubmit: async (e) => {
       e.preventDefault(); err.hidden = true;
       if (rules && !rules.ok()) { fail(new Error("Please meet every password rule below.")); return; }
@@ -117,13 +118,13 @@ function authDialog(mode, onAuth, startEmail = "") {
       try {
         const r = reg ? await post("/auth/register", { ...body, role, city: cityS.value, area: areaS.value, skill: sk.value, shift: shift.value }) : await post("/auth/login", body);
         dlg.close(); toast(`Welcome, ${r.user.name.split(" ")[0]}!`); onAuth(r.user);
-      } catch (x) { fail(x); }
+      } catch (x) { fail(x); if (!reg) fg.hidden = false; }
     } },
       reg ? h("div", { class: "chips", role: "group", "aria-label": "I am a" }, ["customer", "worker"].map((r) =>
         h("button", { type: "button", class: "chip", "aria-pressed": role === r, onClick: () => { role = r; draw(); } }, r === "customer" ? "I need help at home" : "I am a worker"))) : null,
       reg ? inp(f, "name", "Full name", "text", { ac: "name" }) : null,
       emailField, pwField, rules ? rules.el : null,
-      !reg ? h("a", { href: "#", class: "forgot-link", onClick: (e) => { e.preventDefault(); startEmail = f.email.value; recover = { step: "request", email: f.email.value, channel: "email", wait: 0 }; view = "forgot"; draw(); } }, "Forgot password?") : null,
+      fg,
       reg ? inp(f, "phone", "Phone (shared only after a booking is active)", "tel", { ac: "tel", req: false }) : null,
       reg ? h("div", { class: "fields" }, field("City", cityS), field("Area", areaS)) : null,
       reg && role === "worker" ? h("div", { class: "fields" }, field("Work", sk), field("Shift", shift), inp(f, "experience", "Years of experience", "number", { min: 0, max: 40, value: 1 }), inp(f, "expected_salary", "Expected salary per month (optional)", "number", { min: 1000, req: false })) : null,
@@ -157,9 +158,6 @@ function authDialog(mode, onAuth, startEmail = "") {
     if (recover.step === "verify") {
       title("Enter your code");
       const codeField = inp(f, "otp", "6-digit code", "text", { inputmode: "numeric", pattern: "[0-9]{6}", maxlength: 6, ac: "one-time-code", class: "otp", placeholder: "••••••" });
-      const pwField = inp(f, "pw", "New password", "password", { ac: "new-password" });
-      const rules = passwordRules(f.pw, () => recover.email);
-      const confirm = inp(f, "pw2", "Confirm new password", "password", { ac: "new-password" });
       const resend = h("button", { type: "button", class: "btn ghost sm" }, "Resend code");
       const tick = () => { resend.disabled = recover.wait > 0; resend.textContent = recover.wait > 0 ? `Resend code in ${recover.wait}s` : "Resend code"; };
       tick(); timer = setInterval(() => { if (recover.wait > 0) { recover.wait -= 1; tick(); } }, 1000);
@@ -171,21 +169,46 @@ function authDialog(mode, onAuth, startEmail = "") {
       });
       box.replaceChildren(h("form", { class: "stack", onSubmit: async (e) => {
         e.preventDefault(); err.hidden = true;
-        if (f.pw.value !== f.pw2.value) { fail(new Error("The two passwords do not match.")); return; }
-        if (!rules.ok()) { fail(new Error("Please meet every password rule below.")); return; }
         try {
-          await post("/auth/reset", { email: recover.email, otp: f.otp.value.trim(), new_password: f.pw.value });
-          recover.step = "done"; draw();
+          const r = await post("/auth/verify-otp", { email: recover.email, otp: f.otp.value.trim() });
+          recover.ticket = r.ticket; recover.step = "confirm"; draw();
         } catch (x) {
           fail(x);
           if (x.data && x.data.code === "locked") { f.otp.value = ""; }
         }
       } },
         h("p", { class: "muted" }, `If an account exists for ${recover.email}, we sent a 6-digit code to its email or phone. It expires in 5 minutes and you have 3 tries.`),
-        codeField, pwField, rules.el, confirm, err,
-        h("button", { class: "btn", type: "submit" }, "Reset password"),
+        codeField, err,
+        h("button", { class: "btn", type: "submit" }, "Verify code"),
         h("div", { class: "row sp" }, resend, h("a", { href: "#", class: "forgot-link", onClick: (e) => { e.preventDefault(); recover.step = "request"; draw(); } }, "Use a different email"))));
       f.otp.focus();
+      return;
+    }
+    if (recover.step === "confirm") {
+      title("Code verified");
+      box.replaceChildren(h("div", { class: "stack" },
+        h("p", null, "Do you want to change the password?"),
+        h("p", { class: "muted" }, "If yes, then proceed."),
+        h("div", { class: "row", style: "gap:1.1rem;flex-wrap:wrap;align-items:center" },
+          h("button", { class: "btn", type: "button", onClick: () => { recover.step = "newpw"; draw(); } }, "Yes, proceed"),
+          h("a", { href: "#", class: "forgot-link", onClick: (e) => { e.preventDefault(); recover.ticket = null; view = "auth"; reg = false; draw(); } }, "No, back to log in"))));
+      return;
+    }
+    if (recover.step === "newpw") {
+      title("Set a new password");
+      const pwField = inp(f, "pw", "New password", "password", { ac: "new-password" });
+      const rules = passwordRules(f.pw, () => recover.email);
+      const confirm = inp(f, "pw2", "Confirm new password", "password", { ac: "new-password" });
+      box.replaceChildren(h("form", { class: "stack", onSubmit: async (e) => {
+        e.preventDefault(); err.hidden = true;
+        if (f.pw.value !== f.pw2.value) { fail(new Error("The two passwords do not match.")); return; }
+        if (!rules.ok()) { fail(new Error("Please meet every password rule below.")); return; }
+        try {
+          await post("/auth/reset", { email: recover.email, ticket: recover.ticket, new_password: f.pw.value });
+          recover.step = "done"; draw();
+        } catch (x) { fail(x); }
+      } }, pwField, rules.el, confirm, err, h("button", { class: "btn", type: "submit" }, "Reset password")));
+      f.pw.focus();
       return;
     }
     title("Password changed");

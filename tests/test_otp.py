@@ -278,3 +278,44 @@ def test_meta_lists_enabled_login_providers(app, monkeypatch):
     assert c.get("/api/meta").json["oauth"] == []
     monkeypatch.setenv("FACEBOOK_CLIENT_ID", "a"); monkeypatch.setenv("FACEBOOK_CLIENT_SECRET", "b")
     assert c.get("/api/meta").json["oauth"] == ["facebook"]
+
+
+def verify(c, email, code):
+    return c.post("/api/auth/verify-otp", json=dict(email=email, otp=code), headers=H)
+
+
+def test_verify_then_ticket_flow(app):
+    """The code is checked first; only then a one-time ticket lets the user choose a new password."""
+    signup(app, "customer", 2)
+    c = app.test_client()
+    forgot(c, "customer2@t.in")
+    code = last_code()
+    wrong = "000000" if code != "000000" else "111111"
+    assert verify(c, "customer2@t.in", wrong).json["code"] == "invalid"
+    r = verify(c, "customer2@t.in", code)
+    assert r.status_code == 200 and r.json["ticket"]
+    ticket = r.json["ticket"]
+    assert verify(c, "customer2@t.in", code).status_code == 400                       # the code itself is now used up
+    no_ticket = c.post("/api/auth/reset", json=dict(email="customer2@t.in", new_password=STRONG), headers=H)
+    assert no_ticket.status_code == 400                                               # no code, no ticket: refused
+    other = c.post("/api/auth/reset", json=dict(email="customer3@t.in", ticket=ticket, new_password=STRONG), headers=H)
+    assert other.status_code == 400                                                   # ticket is bound to one email
+    weak = c.post("/api/auth/reset", json=dict(email="customer2@t.in", ticket=ticket, new_password="weak"), headers=H)
+    assert weak.status_code == 400
+    ok = c.post("/api/auth/reset", json=dict(email="customer2@t.in", ticket=ticket, new_password=STRONG), headers=H)
+    assert ok.status_code == 200
+    again = c.post("/api/auth/reset", json=dict(email="customer2@t.in", ticket=ticket, new_password="An0ther!Pass"), headers=H)
+    assert again.status_code == 400                                                   # ticket dies once the password changed
+    assert app.test_client().post("/api/auth/login", json=dict(email="customer2@t.in", password=STRONG), headers=H).status_code == 200
+
+
+def test_three_wrong_codes_at_verify_step_lock(app):
+    signup(app, "customer", 2)
+    c = app.test_client()
+    forgot(c, "customer2@t.in")
+    good = last_code()
+    wrong = "000000" if good != "000000" else "111111"
+    assert verify(c, "customer2@t.in", wrong).json["code"] == "invalid"
+    assert verify(c, "customer2@t.in", wrong).json["code"] == "invalid"
+    assert verify(c, "customer2@t.in", wrong).json["code"] == "locked"
+    assert verify(c, "customer2@t.in", good).status_code == 400

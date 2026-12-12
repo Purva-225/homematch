@@ -13,7 +13,7 @@ from .extensions import db
 from .models import (User, WorkerProfile, Booking, Payment, Review, Message, Ticket, Notification, Favorite,
                      OPEN, PENDING, HOLDING)
 from . import services as sv
-from .security import can, issue_token, verify_token, fingerprint, ACCESS_TTL
+from .security import can, issue_token, verify_token, fingerprint, ACCESS_TTL, issue_reset_ticket, user_for_reset_ticket
 from . import otp, passwords, delivery, mq
 from .observability import log_event
 from flask import g
@@ -262,16 +262,13 @@ def forgot():
                    message="If an account exists for that email, we have sent a 6-digit code to its email or phone.")
 
 
-@api.post("/auth/reset")
-def reset_password():
-    """Step 2: the code plus a new strong password. The code works once, for 5 minutes, for 3 guesses."""
+@api.post("/auth/verify-otp")
+def verify_otp():
+    """Step 2: check the code only. On success the code is used up and a short-lived reset ticket is returned."""
     d = body()
-    email, code, new = (d.get("email") or "").strip().lower(), d.get("otp") or "", d.get("new_password") or ""
+    email, code = (d.get("email") or "").strip().lower(), d.get("otp") or ""
     if _throttle(f"reset|{request.remote_addr}", 30):
         return jsonify(error="Too many attempts from this network. Try again later."), 429
-    bad = passwords.failures(new, email)
-    if bad:                                          # checked first, so a weak password does not burn a code attempt
-        return jsonify(error=passwords.message(bad), rules=bad), 400
     res = otp.verify(email, "reset", code)
     if res == "locked":
         log_event("otp.locked", level="warning")
@@ -280,6 +277,33 @@ def reset_password():
     if res != "ok" or not u or not u.active:
         log_event("otp.rejected", level="warning")
         return jsonify(error="That code is wrong or has expired.", code="invalid"), 400
+    log_event("otp.verified", uid=u.id)
+    return jsonify(ok=True, ticket=issue_reset_ticket(u))
+
+
+@api.post("/auth/reset")
+def reset_password():
+    """Step 3: the reset ticket (or, for API clients, the code itself) plus a new strong password."""
+    d = body()
+    email, code, new = (d.get("email") or "").strip().lower(), d.get("otp") or "", d.get("new_password") or ""
+    if _throttle(f"reset|{request.remote_addr}", 30):
+        return jsonify(error="Too many attempts from this network. Try again later."), 429
+    bad = passwords.failures(new, email)
+    if bad:                                          # checked first, so a weak password does not burn a code attempt
+        return jsonify(error=passwords.message(bad), rules=bad), 400
+    if d.get("ticket"):
+        u = user_for_reset_ticket(d["ticket"], email)
+        if not u:
+            return jsonify(error="This reset session has expired. Please request a new code.", code="invalid"), 400
+    else:
+        res = otp.verify(email, "reset", code)
+        if res == "locked":
+            log_event("otp.locked", level="warning")
+            return jsonify(error="Too many wrong codes. This code is no longer valid. Please request a new one.", code="locked"), 400
+        u = db.session.scalar(select(User).where(User.email == email)) if res == "ok" else None
+        if res != "ok" or not u or not u.active:
+            log_event("otp.rejected", level="warning")
+            return jsonify(error="That code is wrong or has expired.", code="invalid"), 400
     u.password_hash = generate_password_hash(new)
     db.session.commit()
     session.clear()

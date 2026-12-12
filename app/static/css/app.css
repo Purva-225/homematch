@@ -267,4 +267,5 @@ main .stack>.tabs{border-color:var(--page-line)}main .stack>.tabs button{color:v
 .divider{display:flex;align-items:center;gap:.7rem;margin:.2rem 0;font:500 .78rem var(--font)}
 .divider::before,.divider::after{content:"";flex:1;height:1px;background:var(--line,#e2e5f3)}
 input.otp{font:700 1.6rem/1 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.55em;text-align:center;padding-left:.9em}
+dialog form .badge.bad[role=alert][hidden]{display:none}
 dialog form .badge.bad[role=alert]{display:block;white-space:normal;border-radius:12px;padding:.55rem .8rem;font-size:.8rem;line-height:1.35}
