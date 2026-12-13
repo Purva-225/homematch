@@ -28,7 +28,16 @@ function heartBtn(w, onFav) {
   return b;
 }
 
-export function workerRow(w, { offer, onOpen, onFav } = {}) {
+// Opens Google Maps with driving directions to the worker's area (from the search point when we know it, else from the person's own location).
+export function mapsUrl(w, from) {
+  if (w.lat == null || w.lng == null) return null;
+  const o = from && from.lat ? `&origin=${from.lat},${from.lng}` : "";
+  return `https://www.google.com/maps/dir/?api=1${o}&destination=${w.lat},${w.lng}&travelmode=driving`;
+}
+const mapLink = (w, from, cls = "btn sm ghost") => { const u = mapsUrl(w, from);
+  return u && S.user.role === "customer" ? h("a", { class: cls, href: u, target: "_blank", rel: "noopener noreferrer", title: "Open directions in Google Maps", "aria-label": `Directions to ${w.name} in Google Maps`, onClick: (e) => e.stopPropagation() }, icon("map"), "Map") : null; };
+
+export function workerRow(w, { offer, onOpen, onFav, from } = {}) {
   const customer = S.user.role === "customer";
   return h("article", { class: "wrow", tabindex: 0, role: "button", "aria-label": `${w.name}, ${w.skill}. View profile`, onClick: () => onOpen?.(w), onKeydown: (e) => { if (e.key === "Enter") onOpen?.(w); } },
     avatar(w.name, w.id, "lg"),
@@ -42,10 +51,10 @@ export function workerRow(w, { offer, onOpen, onFav } = {}) {
     h("div", { class: "wside" },
       h("div", { class: "price" }, money(w.expected_salary), h("small", null, " / month")),
       w.accept_prob != null ? h("div", { class: "chance" }, `Chance of yes at ${money(offer)}: ${Math.round(w.accept_prob * 100)}%`, bar(w.accept_prob * 100, w.accept_prob < .35 ? "clay" : w.accept_prob < .6 ? "gold" : "")) : null,
-      h("div", { class: "row", style: "gap:.3rem" }, customer ? heartBtn(w, onFav) : null, h("span", { class: "btn sm" }, "View Profile"))));
+      h("div", { class: "row", style: "gap:.3rem" }, customer ? heartBtn(w, onFav) : null, mapLink(w, from), h("span", { class: "btn sm" }, "View Profile"))));
 }
 
-export async function openWorker(id, { offer, shift, onDone } = {}) {
+export async function openWorker(id, { offer, shift, onDone, from } = {}) {
   const r = await get("/workers/" + id), w = r.worker;
   let tab = "about";
   const panel = h("div"), tabs = h("div", { class: "tabs", role: "tablist" });
@@ -76,7 +85,7 @@ export async function openWorker(id, { offer, shift, onDone } = {}) {
         h("div", { class: "muted" }, `${SKILL_ICON[w.skill]} ${SKILL_NAME[w.skill]} · ${w.experience} years experience`),
         h("div", { class: "muted" }, `📍 ${w.area}, ${w.city}${w.distance_km != null ? " · " + w.distance_km + " km away" : ""}`),
         h("div", { class: "row" }, h("div", { class: "figure" }, money(w.expected_salary), h("small", { class: "muted" }, "per month · fair price " + money(r.fair_salary)))),
-        h("div", { class: "row" }, h("button", { class: "btn", onClick: () => hire(w, r, { offer, shift, onDone }) }, icon("send"), "Send Hiring Request"), S.user.role === "customer" ? heartBtn(w) : null))),
+        h("div", { class: "row" }, h("button", { class: "btn", onClick: () => hire(w, r, { offer, shift, onDone }) }, icon("send"), "Send Hiring Request"), mapLink(w, from), S.user.role === "customer" ? heartBtn(w) : null))),
     h("div", { class: "pcols" }, h("div", { class: "card flat" }, tabs, panel), summary));
   modal("Worker profile", body, [], { wide: true });
 }

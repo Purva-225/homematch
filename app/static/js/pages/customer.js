@@ -89,13 +89,13 @@ export async function find({ args, user }) {
   };
   const results = h("div", { class: "wlist", "aria-live": "polite" }), count = h("p", { class: "muted", style: "margin:0" });
   const mapBox = h("div", { class: "card mapcard" }), hint = h("small", { class: "muted" });
-  const open = (w) => openWorker(w.id, { offer: Number(q.budget) || null, shift: q.shift }).catch((e) => toast(e.message, true));
+  const open = (w) => openWorker(w.id, { offer: Number(q.budget) || null, shift: q.shift, from: center }).catch((e) => toast(e.message, true));
 
   const paint = () => {
     store(q);
     const rows = all.filter((w) => (w.distance_km ?? 0) <= q.dist && w.experience >= q.exp && w.expected_salary <= q.maxsal);
     count.textContent = `Showing ${rows.length} of ${all.length} ${SKILL_NAME[q.skill].toLowerCase()}${all.length === 1 ? "" : "s"} near ${q.area || q.city}`;
-    results.replaceChildren(...(rows.length ? rows.map((w) => workerRow(w, { offer: Number(q.budget) || null, onOpen: open })) : [h("div", { class: "card" }, empty("No match", "Try a wider distance, a higher salary limit or another area."))]));
+    results.replaceChildren(...(rows.length ? rows.map((w) => workerRow(w, { offer: Number(q.budget) || null, onOpen: open, from: center })) : [h("div", { class: "card" }, empty("No match", "Try a wider distance, a higher salary limit or another area."))]));
     mapBox.hidden = q.view !== "map";
     if (q.view === "map") mapBox.replaceChildren(mapView(rows, center, q.dist, open));
   };
