@@ -30,8 +30,7 @@ def create_app(config=None):
     @app.get("/healthz")
     def healthz():
         db.session.execute(text("SELECT 1"))
-        from .observability import INSTANCE
-        return jsonify(status="ok", instance=INSTANCE)
+        return jsonify(status="ok")
 
     @app.after_request
     def headers(r):
@@ -77,6 +76,27 @@ def create_app(config=None):
         click.echo(f"champion: {eng.champion}   saved {size // 1024} KB   in {eng.report['train_seconds']} s")
         for b in eng.report["leaderboard"]:
             click.echo(f"  {b['name']:26s} test RMSE Rs{b['test_rmse']:>7.0f}   R2 {b['test_r2']:.3f}")
+
+    @app.cli.command("train-ml")
+    @click.option("--quick", is_flag=True, help="small data, no tuning (a few seconds)")
+    @click.argument("tasks", nargs=-1)
+    def train_ml_cmd(quick, tasks):
+        """Run the full 7-step workflow for matching, arrival time, surge pricing and fraud (all five tree families each)."""
+        from . import mltasks
+        for name in tasks or mltasks.TASKS:
+            mltasks.train_task(name, quick=quick, log=click.echo)
+
+    @app.cli.command("dispatch")
+    def dispatch_cmd():
+        """Assign every open worker request (run every few minutes with cron or a systemd timer)."""
+        from . import dispatch
+        click.echo(f"assigned {dispatch.run_dispatch()} requests")
+
+    @app.cli.command("rebalance")
+    def rebalance_cmd():
+        """Tell idle workers where demand is far above supply (run every 15 minutes)."""
+        from . import pricing
+        click.echo(f"notified {pricing.rebalance()} workers")
 
     @app.cli.command("encrypt-phones")
     def encrypt_phones_cmd():
@@ -136,9 +156,30 @@ def init_db(app):
                                       "AND table_name='users' AND column_name='phone'")).scalar()
                 if n and n < 255:
                     conn.execute(text("ALTER TABLE users MODIFY phone VARCHAR(255) NULL"))
+            ensure_columns()
             from .seed import seed
             seed(app)
         finally:
             if conn is not None:
                 conn.execute(text("SELECT RELEASE_LOCK('homematch_init')"))
                 conn.close()
+
+
+NEW_COLUMNS = {
+    "bookings": [("end_reason", "VARCHAR(20)"), ("end_note", "VARCHAR(200)"), ("ended_from", "VARCHAR(12)"), ("ended_at", "DATETIME")],
+    "reviews": [("punctuality", "INTEGER"), ("quality", "INTEGER"), ("behaviour", "INTEGER")],
+}
+
+
+def ensure_columns():
+    """create_all() makes missing tables but never adds columns to existing ones; do that here (idempotent)."""
+    from sqlalchemy import inspect
+    with db.engine.begin() as conn:                       # one connection for the whole job (SQLite allows one writer)
+        insp = inspect(conn)
+        for table, cols in NEW_COLUMNS.items():
+            if not insp.has_table(table):
+                continue
+            have = {c["name"] for c in insp.get_columns(table)}
+            for name, ddl in cols:
+                if name not in have:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))

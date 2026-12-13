@@ -123,7 +123,6 @@ def init_observability(app):
                                                            ms=round(dt * 1000, 1), uid=getattr(g, "uid", None),
                                                            ip=request.headers.get("X-Real-IP") or request.remote_addr)})
         r.headers["X-Request-ID"] = getattr(g, "request_id", "")
-        r.headers["X-Served-By"] = INSTANCE                  # shows which server behind the load balancer answered
         return r
 
     @app.get("/metrics")

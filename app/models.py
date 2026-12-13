@@ -61,6 +61,10 @@ class Booking(db.Model):
     status = db.Column(db.String(12), nullable=False, default="requested")
     status_note = db.Column(db.String(200), default="")
     # DB-level guards (NULL when not applicable; MySQL/SQLite allow many NULLs in a UNIQUE index)
+    end_reason = db.Column(db.String(20))                             # why the customer ended it (see REASONS)
+    end_note = db.Column(db.String(200), default="")
+    ended_from = db.Column(db.String(12))                             # status it was in when ended: accepted | active | ...
+    ended_at = db.Column(db.DateTime)
     open_key = db.Column(db.String(40), unique=True)                  # "cust:worker" while status in OPEN
     slot_key = db.Column(db.String(40), unique=True)                  # "worker:shift" while status in HOLDING
     created_at = db.Column(db.DateTime, default=now)
@@ -90,6 +94,9 @@ class Review(db.Model):
     worker_id = db.Column(db.Integer, db.ForeignKey("users.id"), index=True)
     customer_id = db.Column(db.Integer, db.ForeignKey("users.id"))
     stars = db.Column(db.Integer, nullable=False)
+    punctuality = db.Column(db.Integer)                               # optional 1-5 aspect ratings
+    quality = db.Column(db.Integer)
+    behaviour = db.Column(db.Integer)
     text = db.Column(db.String(300), default="")
     created_at = db.Column(db.DateTime, default=now)
     customer = db.relationship("User", foreign_keys=[customer_id])
@@ -159,3 +166,47 @@ class OAuthIdentity(db.Model):
     provider = db.Column(db.String(16), nullable=False)
     subject = db.Column(db.String(64), nullable=False)
     __table_args__ = (db.UniqueConstraint("provider", "subject", name="uq_oauth_provider_subject"),)
+
+
+REASONS = {
+    "quality": "The quality of work was not good",
+    "punctuality": "Often late or absent",
+    "behaviour": "Behaviour or attitude",
+    "trust": "A trust or safety concern",
+    "price": "It was too expensive for me",
+    "fit": "Their skills did not fit what I need",
+    "no_longer_needed": "I no longer need help",
+    "other": "Something else",
+}
+
+
+class MatchRequest(db.Model):
+    """A customer asking 'find me someone'. The dispatcher assigns open requests together."""
+    __tablename__ = "match_requests"
+    id = db.Column(db.Integer, primary_key=True)
+    customer_id = db.Column(db.Integer, db.ForeignKey("users.id"), index=True, nullable=False)
+    skill = db.Column(db.String(20), nullable=False)
+    shift = db.Column(db.String(10), nullable=False)
+    city = db.Column(db.String(40), nullable=False)
+    area = db.Column(db.String(60), default="")
+    budget = db.Column(db.Integer, default=0)
+    reason = db.Column(db.String(20))                                 # why they let the previous worker go, if they did
+    status = db.Column(db.String(10), default="open", index=True)    # open | assigned | expired
+    worker_id = db.Column(db.Integer, db.ForeignKey("users.id"))
+    booking_id = db.Column(db.Integer, db.ForeignKey("bookings.id"))
+    score = db.Column(db.Integer)
+    created_at = db.Column(db.DateTime, default=now)
+
+
+class RiskEvent(db.Model):
+    """One fraud check. The model produces a score; the policy layer (fraud.py) picks the action."""
+    __tablename__ = "risk_events"
+    id = db.Column(db.Integer, primary_key=True)
+    kind = db.Column(db.String(12), nullable=False)                   # booking | payment
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), index=True)
+    booking_id = db.Column(db.Integer, db.ForeignKey("bookings.id"))
+    score = db.Column(db.Float, nullable=False)
+    action = db.Column(db.String(8), nullable=False)                  # allow | review | block
+    signals = db.Column(db.String(300), default="")
+    outcome = db.Column(db.String(10))                                # confirmed | cleared (set by an admin; becomes training data)
+    created_at = db.Column(db.DateTime, default=now, index=True)

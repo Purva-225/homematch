@@ -22,8 +22,7 @@ you do not need. Set a billing alert first (Billing -> Budgets -> 5 USD).
 2. EC2 -> Load Balancers -> Create *Application Load Balancer*, internet-facing, pick 2 subnets in 2 zones, new security group allowing 80 (and 443) from anywhere.
 3. Listener HTTP:80 -> forward to the target group.
 4. On the EC2 security group, allow port 80 **only from the ALB security group** (remove public access).
-5. `.env` on both servers: `TRUSTED_PROXIES=2`. Restart. Open the ALB DNS name; refresh and watch the `X-Served-By` header alternate (browser DevTools -> Network).
-6. Target group -> Attributes: turn **stickiness off** (login is a signed cookie, any server can answer).
+5. `.env` on both servers: `TRUSTED_PROXIES=2`. Restart. Open the ALB DNS name and check `/healthz` returns `{"status":"ok"}` on both servers (the app deliberately does not reveal which server answered).
 
 ## 3. CDN (CloudFront)
 1. CloudFront -> Create distribution. Origin = the ALB DNS name, protocol HTTP only.

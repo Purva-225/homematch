@@ -38,14 +38,14 @@ export default function landing({ onAuth }) {
     h("div", { class: "float f2" }, icon("lock"), h("span", null, h("b", null, "Secure payments"), h("small", null, "Held until work is done"))),
     h("div", { class: "float f3" }, icon("users"), h("span", null, h("b", null, "Fair queue"), h("small", null, "First request is served first"))));
 
-  // salary estimator (the ML model, public endpoint)
+  // salary estimator
   const sk = select(S.meta.skills.map((s) => [s, SKILL_NAME[s]]), "cook"), cs = select(Object.keys(S.meta.areas), "Pune");
   const exp = h("input", { type: "range", min: 0, max: 20, value: 4, "aria-label": "Years of experience" });
   const out = h("div", { class: "figure" }, "…"), sub = h("small", { class: "muted", style: "display:block;margin-top:.4rem" });
   let t;
   const run = () => { clearTimeout(t); t = setTimeout(async () => {
     try { const r = await get(`/estimate?skill=${sk.value}&city=${cs.value}&experience=${exp.value}&rating=4.2`);
-      out.textContent = money(r.salary) + " / month"; sub.replaceChildren(`${exp.value} years of experience · typical range ${money(r.low)} to ${money(r.high)} · best of 6 models. `, h("a", { href: "#/ml" }, "How is this calculated?")); } catch { /* offline */ }
+      out.textContent = money(r.salary) + " / month"; sub.textContent = `${exp.value} years of experience · typical range ${money(r.low)} to ${money(r.high)}`; } catch { /* offline */ }
   }, 120); };
   [sk, cs, exp].forEach((e) => e.addEventListener("input", run)); run();
 

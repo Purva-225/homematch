@@ -7,7 +7,7 @@ const NAV = {
     ["messages", "Messages", "chat", "messages"], ["payments", "Payments", "wallet", "customer"], ["support", "Help", "help", "support"], ["profile", "Profile", "user", "profile"]],
   worker: [["home", "Home", "home", "worker"], ["bookings", "Jobs", "cal", "bookings"], ["messages", "Messages", "chat", "messages"],
     ["earnings", "Earnings", "wallet", "worker"], ["support", "Help", "help", "support"], ["profile", "Profile", "user", "profile"]],
-  admin: [["overview", "Dashboard", "grid", "admin"], ["users", "Users", "users", "admin"], ["verification", "Verification", "shield", "admin"], ["tickets", "Tickets", "ticket", "admin"]],
+  admin: [["overview", "Dashboard", "grid", "admin"], ["users", "Users", "users", "admin"], ["verification", "Verification", "shield", "admin"], ["tickets", "Tickets", "ticket", "admin"], ["risk", "Risk review", "shield", "admin"]],
 };
 const loaders = {
   customer: () => import("./pages/customer.js"), worker: () => import("./pages/worker.js"), admin: () => import("./pages/admin.js"),
@@ -75,20 +75,6 @@ async function togglePanel(btn, dot) {
 async function route() {
   const my = ++token;
   document.querySelector(".panel")?.remove();
-  if (location.hash.startsWith("#/ml")) {
-    const m = await import("./pages/mllab.js");
-    if (my !== token) return;
-    app.replaceChildren(m.default({ loggedIn: !!S.user }));
-    document.title = "How our pricing AI works · HomeMatch"; window.scrollTo(0, 0);
-    return;
-  }
-  if (location.hash.startsWith("#/architecture")) {
-    const m = await import("./pages/architecture.js");
-    if (my !== token) return;
-    app.replaceChildren(m.default({ loggedIn: !!S.user }));
-    document.title = "How HomeMatch is built · HomeMatch"; window.scrollTo(0, 0);
-    return;
-  }
   if (!S.user) {
     const m = await import("./pages/landing.js");
     app.replaceChildren(m.default({ onAuth: (u) => {

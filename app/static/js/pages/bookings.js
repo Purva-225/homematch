@@ -1,7 +1,9 @@
-import { h, field, modal, money, toast, cap, empty, statusBadge, SKILL_ICON, initials, ago } from "../ui.js";
+import { h, field, modal, money, toast, cap, empty, statusBadge, select, SKILL_ICON, initials, ago } from "../ui.js";
 import { get, post } from "../api.js";
 import { S } from "../state.js";
 
+const REASONS = [["quality", "The quality of work was not good"], ["punctuality", "Often late or absent"], ["behaviour", "Behaviour or attitude"], ["trust", "A trust or safety concern"],
+  ["price", "It was too expensive for me"], ["fit", "Their skills did not fit what I need"], ["no_longer_needed", "I no longer need help"], ["other", "Something else"]];
 const STEPS = ["Requested", "Accepted", "Paid & active", "Completed"];
 const AT = { requested: 0, countered: 0, accepted: 1, active: 2, completed: 3 };
 
@@ -21,11 +23,19 @@ function runAction(b, key, done) {
   const a = ACTIONS[key]; let extra = () => ({});
   let body;
   if (a.ask === "amount") { const i = h("input", { type: "number", min: 1000, step: 100, value: b.offered, "aria-label": "Counter amount" }); body = field("Your counter (₹ / month)", i); extra = () => ({ amount: Number(i.value) }); }
-  else if (a.ask === "reason") { const i = h("textarea", { placeholder: "Reason (optional)", maxlength: 200 }); body = field(key === "report_issue" ? "What went wrong?" : "Reason", i); extra = () => ({ reason: i.value }); }
+  else if (a.ask === "reason" && key === "cancel") {
+    const sel = select([["", "Choose a reason"], ...REASONS], ""), i = h("textarea", { placeholder: "Anything else? (optional)", maxlength: 200 });
+    const engaged = b.status === "accepted" || b.status === "active";
+    body = h("div", { class: "stack" }, engaged ? h("p", { class: "muted" }, "Your answer helps us suggest a better match next time.") : null, field(engaged ? "Why are you ending this?" : "Reason", sel), field("Note", i));
+    extra = () => ({ reason: i.value, reason_code: sel.value || undefined });
+  } else if (a.ask === "reason") { const i = h("textarea", { placeholder: "Reason (optional)", maxlength: 200 }); body = field(key === "report_issue" ? "What went wrong?" : "Reason", i); extra = () => ({ reason: i.value }); }
   else if (a.ask === "review") {
     let n = 5; const row = h("div", { class: "chips" }), t = h("textarea", { placeholder: "How was the work?", maxlength: 300 });
     const draw = () => row.replaceChildren(...[1, 2, 3, 4, 5].map((i) => h("button", { type: "button", class: "chip", "aria-pressed": i <= n, "aria-label": i + " stars", onClick: () => { n = i; draw(); } }, "★")));
-    draw(); body = h("div", { class: "stack" }, row, t); extra = () => ({ stars: n, text: t.value });
+    draw();
+    const asp = {}; const aspRow = (k, l) => { const s = select([["", "–"], [5, "Excellent"], [4, "Good"], [3, "Okay"], [2, "Poor"], [1, "Bad"]], ""); asp[k] = s; return field(l, s); };
+    body = h("div", { class: "stack" }, row, h("div", { class: "fields" }, aspRow("punctuality", "On time"), aspRow("quality", "Quality of work"), aspRow("behaviour", "Behaviour")), t);
+    extra = () => ({ stars: n, text: t.value, ...Object.fromEntries(Object.entries(asp).filter(([, s]) => s.value).map(([k, s]) => [k, Number(s.value)])) });
   } else body = h("p", null, a.confirm(b));
   modal(a.label, body, [{ label: a.label, cls: a.danger ? "clay" : "gold", run: async () => {
     await post(`/bookings/${b.id}/action`, { action: key, ...extra() }); toast("Done"); done();

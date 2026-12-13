@@ -66,7 +66,7 @@ def test_broker_down_falls_back_without_failing_booking(app, monkeypatch):
     assert c.post("/api/bookings", json=dict(worker_id=wid, shift="morning", salary=9000), headers=H).status_code == 201
 
 
-def test_metrics_protected_and_healthz_shows_instance(app, monkeypatch):
+def test_metrics_protected_and_healthz_hides_instance(app, monkeypatch):
     c = app.test_client()
     assert c.get("/metrics").status_code == 404                                  # off unless a token is configured
     monkeypatch.setenv("METRICS_TOKEN", "s3cret")
@@ -74,7 +74,7 @@ def test_metrics_protected_and_healthz_shows_instance(app, monkeypatch):
     body = c.get("/metrics", headers={"Authorization": "Bearer s3cret"}).get_data(as_text=True)
     assert "hm_http_requests_total" in body and "hm_workers_available" in body
     r = c.get("/healthz")
-    assert r.json["status"] == "ok" and r.headers["X-Served-By"] and r.headers["X-Request-ID"]
+    assert r.json == {"status": "ok"} and "X-Served-By" not in r.headers and r.headers["X-Request-ID"]
 
 
 def test_google_sso_flow_mocked(app, monkeypatch):

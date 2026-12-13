@@ -157,22 +157,20 @@ def test_artifact_file_exists():
 
 
 # ------------------------------------------------------------------ the API
-def test_estimate_endpoint(app):
+def test_estimate_endpoint_shows_only_price_and_range(app):
     c = app.test_client()
     r = c.get("/api/estimate?skill=cook&city=Pune&experience=8&rating=4.3")
     assert r.status_code == 200
     d = r.json
-    assert d["low"] <= d["salary"] <= d["high"] and d["model_name"] and len(d["by_model"]) == 7 and d["why"]["steps"]
+    assert set(d) == {"salary", "low", "high"} and d["low"] <= d["salary"] <= d["high"]       # no model names, no internals
     assert c.get("/api/estimate?skill=wizard").status_code == 400
     assert c.get("/api/estimate?experience=abc").status_code == 400
     assert c.get("/api/estimate?experience=999&rating=99").status_code == 200              # clamped, not crashed
 
 
-def test_report_and_path_endpoints(app):
+def test_app_does_not_expose_how_it_is_built(app):
     c = app.test_client()
-    rep = c.get("/api/ml/report").json
-    assert [r["key"] for r in rep["roles"]] == ["linear", "lasso", "ridge", "poly", "tree", "forest", "boost"]
-    assert rep["tree"]["rules"] and rep["boost"]["curve"] and rep["poly"]["curve"]["x"][-1] == 15
-    p = c.get("/api/ml/salary-path?skill=driver&city=Mumbai&rating=4.5").json
-    assert len(p["points"]) == 16
-    assert c.get("/api/ml/salary-path?city=Atlantis").status_code == 400
+    for path in ("/api/ml/report", "/api/ml/salary-path", "/static/js/pages/architecture.js", "/static/js/pages/mllab.js"):
+        assert c.get(path).status_code == 404
+    r = c.get("/healthz")
+    assert r.json == {"status": "ok"} and "X-Served-By" not in r.headers

@@ -1,5 +1,5 @@
 import { h, icon, field, select, modal, money, toast, cap, tilt, figure, empty, statusBadge, greeting, skeleton, SKILL_ICON, SKILL_TINT, SKILL_NAME, SKILL_SUB } from "../ui.js";
-import { get } from "../api.js";
+import { get, post } from "../api.js";
 import { S } from "../state.js";
 import { assistantPanel, workerRow, openWorker } from "./shared.js";
 
@@ -62,6 +62,31 @@ function mapView(list, center, radius, open) {
 export async function find({ args, user }) {
   const q = { skill: "maid", city: user.city, area: "", shift: "", budget: "", verified: false, sort: "match", dist: 20, exp: 0, maxsal: 30000, view: "map", ...saved() };
   let all = [], center = { lat: 0, lng: 0 };
+  const REASONS = [["quality", "The quality of work was not good"], ["punctuality", "Often late or absent"], ["behaviour", "Behaviour or attitude"], ["trust", "A trust or safety concern"],
+    ["price", "It was too expensive for me"], ["fit", "Their skills did not fit what I need"], ["no_longer_needed", "I no longer need help"], ["other", "Something else"]];
+  let why = ""; const whyBox = h("div");
+  const drawWhy = () => whyBox.replaceChildren(...(why ? [h("div", { class: "card flat row sp" }, h("span", null, "Suggestions are tuned for: ", h("b", null, REASONS.find((r) => r[0] === why)?.[1] || "")),
+    h("button", { class: "btn ghost sm", onClick: () => { why = ""; drawWhy(); load(); } }, "Clear"))] : []));
+  const asked = (skill) => { try { return sessionStorage.getItem("hm.rehire." + skill) === "1"; } catch { return false; } };
+  const markAsked = (skill) => { try { sessionStorage.setItem("hm.rehire." + skill, "1"); } catch { /* ignore */ } };
+  // Before suggesting anyone, find out whether this customer has hired for this job before and how it went.
+  const askRehire = async () => {
+    const skill = q.skill; if (asked(skill)) return; markAsked(skill);
+    let ctx; try { ctx = await get("/rehire?skill=" + skill); } catch { return; }
+    if (!ctx.has_previous) return;
+    const last = ctx.previous.find((p) => p.laid_off) || ctx.previous[0];
+    const step2 = () => {
+      const sel = select([["", "Choose a reason"], ...REASONS], last.ended_reason || "");
+      modal("Why did you let them go?", h("div", { class: "stack" }, h("p", { class: "muted" }, "We will suggest workers who are strong where it mattered to you, and we will not suggest " + last.worker + " again."), field("The main reason", sel)),
+        [{ label: "Show suggestions", run: async () => {
+          if (!sel.value) throw new Error("Please choose a reason.");
+          why = sel.value; if (last.laid_off) await post("/rehire/reason", { booking_id: last.booking_id, reason: why }).catch(() => {});
+          drawWhy(); load();
+        } }]);
+    };
+    modal("Quick question", h("div", { class: "stack" }, h("p", null, `Did you book a worker earlier for the same job you are searching for (${SKILL_NAME[skill].toLowerCase()})?`)),
+      [{ label: "No", cls: "ghost" }, { label: "Yes, I did", run: async () => { setTimeout(step2, 50); } }]);
+  };
   const results = h("div", { class: "wlist", "aria-live": "polite" }), count = h("p", { class: "muted", style: "margin:0" });
   const mapBox = h("div", { class: "card mapcard" }), hint = h("small", { class: "muted" });
   const open = (w) => openWorker(w.id, { offer: Number(q.budget) || null, shift: q.shift }).catch((e) => toast(e.message, true));
@@ -79,7 +104,7 @@ export async function find({ args, user }) {
     const my = ++ctl; store(q);
     results.replaceChildren(skeleton(2));
     get(`/estimate?skill=${q.skill}&city=${encodeURIComponent(q.city)}&experience=4&rating=4.2`).then((r) => { hint.textContent = `Typical ${q.skill} salary in ${q.city}: about ${money(r.salary)}`; }).catch(() => {});
-    const p = new URLSearchParams({ skill: q.skill, city: q.city, sort: q.sort, ...(q.area ? { area: q.area } : {}), ...(q.shift ? { shift: q.shift } : {}), ...(q.budget ? { budget: q.budget } : {}), ...(q.verified ? { verified: 1 } : {}) });
+    const p = new URLSearchParams({ skill: q.skill, city: q.city, sort: q.sort, ...(q.area ? { area: q.area } : {}), ...(q.shift ? { shift: q.shift } : {}), ...(q.budget ? { budget: q.budget } : {}), ...(q.verified ? { verified: 1 } : {}), ...(why ? { reason: why } : {}) });
     try { const r = await get("/workers?" + p); if (my !== ctl) return; all = r.workers; center = r.center; paint(); }
     catch (e) { results.replaceChildren(h("div", { class: "card" }, empty("Search failed", e.message))); }
   };
@@ -109,7 +134,7 @@ export async function find({ args, user }) {
   ver.addEventListener("change", () => { q.verified = ver.checked; load(); });
   const sort = select([["match", "Best match"], ["distance", "Nearest"], ["salary", "Lowest salary"], ["rating", "Top rated"]], q.sort, { "aria-label": "Sort by" });
   sort.addEventListener("change", () => { q.sort = sort.value; load(); });
-  const skills = chipsFor(S.meta.skills.map((s) => [s, SKILL_ICON[s] + " " + SKILL_NAME[s]]), "skill", load);
+  const skills = chipsFor(S.meta.skills.map((s) => [s, SKILL_ICON[s] + " " + SKILL_NAME[s]]), "skill", () => { why = ""; drawWhy(); load(); askRehire(); });
   const exps = chipsFor([[0, "Any"], [1, "1+ yrs"], [3, "3+ yrs"], [5, "5+ yrs"], [10, "10+ yrs"]], "exp", paint);
   const view = h("div", { class: "seg", role: "group", "aria-label": "View" });
   const drawView = () => view.replaceChildren(h("button", { "aria-pressed": q.view === "map", onClick: () => { q.view = "map"; drawView(); paint(); } }, icon("map"), " Map"), h("button", { "aria-pressed": q.view === "list", onClick: () => { q.view = "list"; drawView(); paint(); } }, icon("list"), " List"));
@@ -130,8 +155,8 @@ export async function find({ args, user }) {
     h("div", { class: "row sp" }, h("h1", { class: "page-title" }, "Find Workers"),
       h("button", { class: "btn ghost sm", onClick: async () => { const r = await get("/favorites"); modal("Saved workers", h("div", { class: "wlist" }, r.workers.length ? r.workers.map((w) => workerRow(w, { onOpen: (x) => openWorker(x.id) })) : [empty("No saved workers yet", "Tap the heart on a worker to save them.")]), [], { wide: true }); } }, icon("heart"), "Saved")),
     h("div", { class: "find" }, filters,
-      h("section", { class: "stack" }, h("div", { class: "row sp" }, count, h("div", { class: "row", style: "gap:.6rem" }, view, h("div", { style: "min-width:150px" }, sort))), mapBox, results)));
-  load();
+      h("section", { class: "stack" }, whyBox, h("div", { class: "row sp" }, count, h("div", { class: "row", style: "gap:.6rem" }, view, h("div", { style: "min-width:150px" }, sort))), mapBox, results)));
+  load(); askRehire();
   const deep = Number(args[0]); if (deep) open({ id: deep });
   return view$;
 }

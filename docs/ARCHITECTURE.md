@@ -16,7 +16,6 @@
 | Background email/SMS | queue + worker, encrypted jobs, retry with backoff 1/3/10/30/60 s | `app/mq.py`, `app/delivery.py` |
 | Password rules | server-enforced + live checklist | `app/passwords.py`, `ui.js` |
 | Google + Facebook login | OAuth with provider-id identities | `app/oauth.py` |
-| Trade-offs page | in-app explanation | `app/static/js/pages/architecture.js` (`#/architecture`) |
 
 ## Pricing AI (fair salary)
 Six regression algorithms, each with a real job. Lasso selects features first; Ridge gives stable price drivers when features are correlated; Polynomial draws the experience curve; a small Decision Tree explains each price; Random Forest gives the price range from the spread of its trees (scaled so about 90% of unseen workers fall inside); Gradient Boosting (or whichever wins cross-validation) gives the headline price. Training is offline (`flask --app wsgi train-models`) and writes a JSON file; serving a price takes about 10 ms and uses NumPy only. API: `GET /api/estimate`, `GET /api/ml/report`, `GET /api/ml/salary-path`. Page: `#/ml`. Facts the caller does not know (jobs done, ID verified...) are filled with typical values: jobs done from experience, verified = yes, locality tier 1.
@@ -31,3 +30,7 @@ Six regression algorithms, each with a real job. Lasso selects features first; R
 - Notifications are pulled by the browser (polling). Real push (WebSocket/SSE) is a future step.
 - Per-process HTTP metrics carry a `pid` label; business gauges come from the database so all servers agree.
 - Delivery is at-least-once: a rare duplicate notification is possible.
+
+## Dispatch, pricing and fraud
+
+Candidate workers are retrieved by skill, city and availability, minus anyone the customer previously let go. Each (request, worker) pair becomes one feature row; a stack of tree ensembles scores it 0-100; a Hungarian assignment solves the joint choice when several requests compete for the same workers. Surge multiplier comes from a tree model on demand, supply, hour, area heat and trend, capped by policy. Fraud returns only a score; `fraud.policy` maps it to an action. Nothing here is shown to users beyond friendly text.

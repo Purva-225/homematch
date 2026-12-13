@@ -18,6 +18,8 @@ from . import otp, passwords, delivery, mq
 from .observability import log_event
 from flask import g
 from .ml import models, knn_rank, kmeans_segments, coords, AREAS, SKILLS, km
+from . import dispatch, pricing
+from .models import MatchRequest, RiskEvent, REASONS
 
 api = Blueprint("api", __name__, url_prefix="/api")
 PHONE = re.compile(r"(\+?\d[\d\s\-]{8,}\d)")
@@ -104,11 +106,11 @@ def trust(p):
     return min(100, int(30 * (p.verified == "verified") + 14 * (p.rating or 0) + min(p.jobs_done, 20) + min(p.experience, 10)))
 
 
-def s_worker(w, viewer=None, dist=None, score=None, offer=None):
+def s_worker(w, viewer=None, dist=None, score=None, offer=None, eta=None, why=None):
     p = w.profile
     q = sv.queue_length(w.id)
     d = dict(id=w.id, name=w.name, city=w.city, area=w.area, **s_profile(p), trust=trust(p), queue=q,
-             distance_km=dist, match=score)
+             distance_km=dist, match=score, eta_min=eta, why=why or [])
     if viewer and viewer.role in ("customer", "admin"):
         d["lat"], d["lng"] = round(w.lat, 3), round(w.lng, 3)      # approximate (area level), used for the map
     if offer and dist is not None:
@@ -162,8 +164,7 @@ def _num(name, default, lo, hi, cast=float):
 
 @api.get("/estimate")
 def estimate():
-    """Fair monthly pay. The headline comes from the best of six models; the answer also carries a range, every model's
-    opinion and the decision tree's reasons. Facts we do not know (jobs done, ID verified...) are filled with typical values."""
+    """Fair monthly pay with a typical range. Facts we do not know (jobs done, ID verified...) are filled with typical values."""
     try:
         sk, city = request.args.get("skill", "maid"), request.args.get("city", "Pune")
         exp, rt = _num("experience", 3, 0, 40, int), _num("rating", 4.0, 1.0, 5.0)
@@ -172,31 +173,8 @@ def estimate():
     if sk not in SKILLS or city not in AREAS:
         return jsonify(error="Unknown skill or city."), 400
     area = request.args.get("area")
-    e = models().estimate(sk, exp, rt, city, area=area if area in AREAS[city] else None, verified=request.args.get("verified", "1") != "0")
-    return jsonify(salary=e["salary"], low=e["low"], high=e["high"], model=e["model"], model_name=e["model_name"], by_model=e["by_model"],
-                   why=e["why"], rmse=int(models().rmse))
-
-
-@api.get("/ml/report")
-def ml_report():
-    """Everything the 'How our pricing AI works' page shows: leaderboard and one piece of evidence per algorithm."""
-    from .salary_engine import engine, INFO, ORDER
-    rep = dict(engine().report)
-    rep["roles"] = [dict(key=k, **INFO[k]) for k in ORDER]
-    return jsonify(rep)
-
-
-@api.get("/ml/salary-path")
-def salary_path():
-    """How pay grows with experience for one skill and city (polynomial curve + boosted estimate with range)."""
-    from .salary_engine import engine
-    try:
-        sk, city, rt = request.args.get("skill", "maid"), request.args.get("city", "Pune"), _num("rating", 4.0, 1.0, 5.0)
-    except ValueError as e:
-        return jsonify(error=f"Please check '{e}'."), 400
-    if sk not in SKILLS or city not in AREAS:
-        return jsonify(error="Unknown skill or city."), 400
-    return jsonify(skill=sk, city=city, rating=rt, points=engine().path_curve(sk, city, rt))
+    e = models().estimate(sk, exp, rt, city, area=area if area in AREAS[city] else None, verified=request.args.get("verified", "1") != "0", explain=False)
+    return jsonify(salary=e["salary"], low=e["low"], high=e["high"])
 
 
 # ------------------------------------------------------------------ auth
@@ -405,19 +383,25 @@ def search_workers(u):
     area = a.get("area")
     xy = coords(city, area) if area in AREAS[city] else (u.lat, u.lng) if u.city == city else coords(city, None)
     budget = int(a.get("budget") or 0)
-    q = select(User).join(WorkerProfile).where(User.active.is_(True), User.city == city, WorkerProfile.skill == skill)
-    if a.get("verified") == "1":
-        q = q.where(WorkerProfile.verified == "verified")
-    if a.get("available", "1") == "1":
-        q = q.where(WorkerProfile.available.is_(True))
-    if a.get("min_rating"):
-        q = q.where(WorkerProfile.rating >= float(a["min_rating"]))
-    rows = db.session.scalars(q).all()
-    pool = [dict(id=w.id, skill=skill, lat=w.lat, lng=w.lng, expected_salary=w.profile.expected_salary,
-                 rating=w.profile.rating or 3.5, experience=w.profile.experience, shift=w.profile.shift, obj=w) for w in rows]
-    ranked = knn_rank(pool, skill, xy, budget, shift)
+    reason = a.get("reason") if a.get("reason") in REASONS else None
     sort = a.get("sort", "match")
-    out = [s_worker(w["obj"], u, dist, score, budget or None) for score, dist, w in ranked]
+    if dispatch.ready():
+        ranked, xy = dispatch.rank(u, skill, shift, city, area, budget, reason, verified=a.get("verified") == "1", available=a.get("available", "1") == "1",
+                                   min_rating=float(a["min_rating"]) if a.get("min_rating") else None)
+        out = [s_worker(r["worker"], u, r["dist"], r["score"], budget or None, r["eta"], r["why"]) for r in ranked]
+    else:
+        gone = dispatch.laid_off_ids(u.id)
+        q = select(User).join(WorkerProfile).where(User.active.is_(True), User.city == city, WorkerProfile.skill == skill)
+        if a.get("verified") == "1":
+            q = q.where(WorkerProfile.verified == "verified")
+        if a.get("available", "1") == "1":
+            q = q.where(WorkerProfile.available.is_(True))
+        if a.get("min_rating"):
+            q = q.where(WorkerProfile.rating >= float(a["min_rating"]))
+        rows = [w for w in db.session.scalars(q).all() if w.id not in gone]
+        pool = [dict(id=w.id, skill=skill, lat=w.lat, lng=w.lng, expected_salary=w.profile.expected_salary,
+                     rating=w.profile.rating or 3.5, experience=w.profile.experience, shift=w.profile.shift, obj=w) for w in rows]
+        out = [s_worker(w["obj"], u, dist, score, budget or None) for score, dist, w in knn_rank(pool, skill, xy, budget, shift)]
     if sort == "salary":
         out.sort(key=lambda x: x["expected_salary"])
     elif sort == "rating":
@@ -841,3 +825,80 @@ def adm_toggle(u, uid):
     x.active = not x.active
     db.session.commit()
     return jsonify(active=x.active)
+
+
+# ------------------------------------------------------------------ re-hire, automatic matching, pricing
+@api.get("/rehire")
+@need("worker:search")
+def rehire_context(u):
+    """Has this customer hired for this job before? If yes the app asks how it went, so the next suggestions can learn from it."""
+    skill = request.args.get("skill") or "maid"
+    rows = db.session.scalars(select(Booking).where(Booking.customer_id == u.id, Booking.skill == skill,
+                                                    Booking.status.in_(("cancelled", "completed", "disputed")), Booking.ended_from.in_(("accepted", "active")) | (Booking.status != "cancelled"))
+                              .order_by(Booking.id.desc()).limit(5)).all()
+    prev = [dict(booking_id=b.id, worker=b.worker.name, status=b.status, ended_reason=b.end_reason, laid_off=b.status == "cancelled") for b in rows]
+    return jsonify(has_previous=bool(prev), previous=prev, reasons=[dict(code=k, label=v) for k, v in REASONS.items()])
+
+
+@api.post("/rehire/reason")
+@need("worker:search")
+def rehire_reason(u):
+    """The customer tells us why a worker was let go (also used when they ended it before saying so)."""
+    d = body()
+    b = db.session.get(Booking, int(d.get("booking_id") or 0))
+    code = d.get("reason")
+    if not b or b.customer_id != u.id or code not in REASONS:
+        return jsonify(error="Please choose a reason."), 400
+    if b.status == "cancelled":
+        b.end_reason, b.end_note = code, (d.get("note") or "")[:200]
+        db.session.commit()
+    return jsonify(ok=True)
+
+
+@api.post("/match/auto")
+@need("booking:create")
+def match_auto(u):
+    d = body()
+    skill, shift, city = d.get("skill"), d.get("shift"), d.get("city") if d.get("city") in AREAS else u.city
+    if skill not in SKILLS or shift not in ("morning", "evening", "fullday"):
+        return jsonify(error="Choose a job and a shift."), 400
+    area = d.get("area") if d.get("area") in AREAS.get(city, {}) else (u.area or "")
+    mr = MatchRequest(customer_id=u.id, skill=skill, shift=shift, city=city, area=area, budget=max(int(d.get("budget") or 0), 0),
+                      reason=d.get("reason") if d.get("reason") in REASONS else None)
+    db.session.add(mr)
+    db.session.commit()
+    dispatch.run_dispatch(city=city, skill=skill)
+    db.session.refresh(mr)
+    out = dict(status=mr.status, score=mr.score)
+    if mr.worker_id:
+        w = db.session.get(User, mr.worker_id)
+        out.update(booking_id=mr.booking_id, worker=dict(id=w.id, name=w.name, area=w.area, rating=w.profile.rating))
+    return jsonify(out), 201
+
+
+@api.get("/pricing/quote")
+@need("worker:search")
+def price_quote(u):
+    skill, city = request.args.get("skill") or "maid", request.args.get("city") if request.args.get("city") in AREAS else u.city
+    area = request.args.get("area") if request.args.get("area") in AREAS.get(city, {}) else None
+    return jsonify(pricing.public_quote(skill, city, area))
+
+
+@api.get("/admin/risk")
+@need("admin:manage")
+def adm_risk(u):
+    rows = db.session.scalars(select(RiskEvent).where(RiskEvent.action != "allow").order_by(RiskEvent.id.desc()).limit(50)).all()
+    return jsonify(items=[dict(id=r.id, kind=r.kind, user=db.session.get(User, r.user_id).name, booking_id=r.booking_id, score=round(r.score * 100), action=r.action,
+                               signals=r.signals, outcome=r.outcome, at=r.created_at.isoformat() + "Z") for r in rows])
+
+
+@api.post("/admin/risk/<int:rid>")
+@need("admin:manage")
+def adm_risk_do(u, rid):
+    r = db.session.get(RiskEvent, rid)
+    out = body().get("outcome")
+    if not r or out not in ("confirmed", "cleared"):
+        return jsonify(error="Not found."), 404
+    r.outcome = out
+    db.session.commit()
+    return jsonify(ok=True)

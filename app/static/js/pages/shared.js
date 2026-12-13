@@ -36,8 +36,9 @@ export function workerRow(w, { offer, onOpen, onFav } = {}) {
       h("div", { class: "row", style: "gap:.5rem" }, h("h3", null, w.name), verifiedBadge(w), w.match != null ? h("span", { class: "badge pink", title: "How well this worker fits your search" }, w.match + "% match") : null),
       h("div", { class: "sub" }, `${SKILL_ICON[w.skill]} ${SKILL_NAME[w.skill]} · ${w.experience} yrs experience · ${w.area}, ${w.city}`),
       h("div", { class: "meta" }, h("span", { class: "badge" }, w.rating ? `★ ${w.rating.toFixed(1)}` : "New"), w.jobs_done ? h("span", { class: "badge" }, `${w.jobs_done} jobs`) : null,
-        w.distance_km != null ? h("span", { class: "badge" }, `${w.distance_km} km away`) : null, h("span", { class: "badge" }, cap(w.shift)),
-        w.queue ? h("span", { class: "badge warn" }, `${w.queue} waiting`) : h("span", { class: "badge ok" }, "No queue"))),
+        w.distance_km != null ? h("span", { class: "badge" }, `${w.distance_km} km away`) : null, w.eta_min ? h("span", { class: "badge" }, `~${w.eta_min} min to reach you`) : null, h("span", { class: "badge" }, cap(w.shift)),
+        w.queue ? h("span", { class: "badge warn" }, `${w.queue} waiting`) : h("span", { class: "badge ok" }, "No queue")),
+      w.why?.length ? h("div", { class: "why" }, "✓ " + w.why.join(" · ")) : null),
     h("div", { class: "wside" },
       h("div", { class: "price" }, money(w.expected_salary), h("small", null, " / month")),
       w.accept_prob != null ? h("div", { class: "chance" }, `Chance of yes at ${money(offer)}: ${Math.round(w.accept_prob * 100)}%`, bar(w.accept_prob * 100, w.accept_prob < .35 ? "clay" : w.accept_prob < .6 ? "gold" : "")) : null,
@@ -74,7 +75,7 @@ export async function openWorker(id, { offer, shift, onDone } = {}) {
         h("div", null, h("b", { style: "color:#f5a524" }, starsStr(w.rating || 0)), " ", h("b", null, w.rating ? w.rating.toFixed(1) : "New"), h("span", { class: "muted" }, ` (${total} reviews)`)),
         h("div", { class: "muted" }, `${SKILL_ICON[w.skill]} ${SKILL_NAME[w.skill]} · ${w.experience} years experience`),
         h("div", { class: "muted" }, `📍 ${w.area}, ${w.city}${w.distance_km != null ? " · " + w.distance_km + " km away" : ""}`),
-        h("div", { class: "row" }, h("div", { class: "figure" }, money(w.expected_salary), h("small", { class: "muted" }, "per month · AI fair price " + money(r.fair_salary)))),
+        h("div", { class: "row" }, h("div", { class: "figure" }, money(w.expected_salary), h("small", { class: "muted" }, "per month · fair price " + money(r.fair_salary)))),
         h("div", { class: "row" }, h("button", { class: "btn", onClick: () => hire(w, r, { offer, shift, onDone }) }, icon("send"), "Send Hiring Request"), S.user.role === "customer" ? heartBtn(w) : null))),
     h("div", { class: "pcols" }, h("div", { class: "card flat" }, tabs, panel), summary));
   modal("Worker profile", body, [], { wide: true });
@@ -87,9 +88,15 @@ function hire(w, r, { offer, shift, onDone }) {
   const start = h("input", { type: "date", min: today, value: today });
   const note = h("textarea", { placeholder: "Anything the worker should know? (flat size, timings, pets)", maxlength: 300 });
   const hint = h("small", { class: "muted" });
-  const upd = () => { const p = Number(sal.value) / w.expected_salary; hint.textContent = `Expected ${money(w.expected_salary)} · AI fair estimate ${money(r.fair_salary)} · you offer ${Math.round(p * 100)}% of expected`; };
+  const upd = () => { const p = Number(sal.value) / w.expected_salary; hint.textContent = `Expected ${money(w.expected_salary)} · fair estimate ${money(r.fair_salary)} · you offer ${Math.round(p * 100)}% of expected`; };
   sal.addEventListener("input", upd); upd();
-  const body = h("div", { class: "stack" }, w.queue >= 3 ? h("p", { class: "badge warn" }, `${w.queue} families already asked. Requests are answered in order.`) : null,
+  const demand = h("div");
+  if (S.user.role === "customer") get(`/pricing/quote?skill=${w.skill}&city=${encodeURIComponent(w.city)}&area=${encodeURIComponent(w.area)}`).then((q) => {
+    if (q.level === "normal") return;
+    demand.replaceChildren(h("div", { class: "card flat demand " + q.level }, h("span", null, q.message + ` A good offer now is about ${money(q.suggested)}.`),
+      h("button", { type: "button", class: "btn sm ghost", onClick: () => { sal.value = q.suggested; upd(); } }, "Use " + money(q.suggested))));
+  }).catch(() => {});
+  const body = h("div", { class: "stack" }, demand, w.queue >= 3 ? h("p", { class: "badge warn" }, `${w.queue} families already asked. Requests are answered in order.`) : null,
     h("div", { class: "fields" }, field("Shift", sh), field("Start date", start), field("Offer (₹ per month)", sal)), hint, field("Note", note));
   modal(`Request ${w.name.split(" ")[0]}`, body, [{ label: "Send request", run: async () => {
     const res = await post("/bookings", { worker_id: w.id, shift: sh.value, salary: Number(sal.value), start_date: start.value, note: note.value });

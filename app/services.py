@@ -21,8 +21,9 @@ from .extensions import db
 from . import rules
 from .ml import models
 from .observability import log_event
-from .models import (User, WorkerProfile, Booking, Payment, Review, Notification, Ticket,
-                     OPEN, PENDING, HOLDING)
+from .models import (User, WorkerProfile, Booking, Payment, Review, Notification, Ticket, RiskEvent,
+                     OPEN, PENDING, HOLDING, REASONS)
+from . import fraud
 
 
 class Conflict(Exception):
@@ -128,11 +129,18 @@ def create_booking(cust, data):
         except rules.RuleViolation as e:
             log_event("booking.rejected", rule=e.rule, customer=cust.id, worker=wid)
             raise Conflict(e.msg, e.code)
+        verdict, _risk = fraud.check("booking", cust, wp.user, salary, ctx["fair"])
+        if verdict == "block":
+            log_event("booking.blocked", customer=cust.id, worker=wid)
+            raise Conflict("We could not complete this request. Please contact support if you think this is a mistake.", 403)
         b = Booking(customer_id=cust.id, worker_id=wid, skill=wp.skill, shift=shift, start_date=start,
                     offered_salary=salary, note=(data.get("note") or "")[:300], status="requested")
         _set_keys(b)
         db.session.add(b)
         db.session.flush()
+        ev = db.session.scalar(select(RiskEvent).where(RiskEvent.user_id == cust.id, RiskEvent.booking_id.is_(None), RiskEvent.kind == "booking").order_by(RiskEvent.id.desc()))
+        if ev:
+            ev.booking_id = b.id
         notify(wid, f"New request from {cust.name} · ₹{salary}/month", f"#/bookings/{b.id}")
         return b.id
 
@@ -228,7 +236,10 @@ def _do_cancel(b, user, d):
     pay = db.session.execute(select(Payment).where(Payment.booking_id == b.id)).scalar_one_or_none()
     if pay and pay.status == "held":
         pay.status, pay.settled_at = "refunded", datetime.utcnow()
-    b.status, b.status_note = "cancelled", (d.get("reason") or "Cancelled by customer")[:200]
+    code = d.get("reason_code") if d.get("reason_code") in REASONS else ("other" if d.get("reason") else None)
+    b.ended_from, b.ended_at = b.status, datetime.utcnow()
+    b.end_reason, b.end_note = code, (d.get("reason") or "")[:200]
+    b.status, b.status_note = "cancelled", (d.get("reason") or (REASONS.get(code) if code else "") or "Cancelled by customer")[:200]
     notify(b.worker_id, f"{b.customer.name} cancelled the booking.", f"#/bookings/{b.id}")
 
 
@@ -262,8 +273,8 @@ def _do_review(b, user, d):
         raise Conflict("Pick 1 to 5 stars.", 400)
     if db.session.execute(select(Review.id).where(Review.booking_id == b.id)).first():
         raise Conflict("Already reviewed.")
-    db.session.add(Review(booking_id=b.id, worker_id=b.worker_id, customer_id=user.id, stars=stars,
-                          text=(d.get("text") or "")[:300]))
+    asp = {k: (int(d[k]) if str(d.get(k, "")).isdigit() and 1 <= int(d[k]) <= 5 else None) for k in ("punctuality", "quality", "behaviour")}
+    db.session.add(Review(booking_id=b.id, worker_id=b.worker_id, customer_id=user.id, stars=stars, text=(d.get("text") or "")[:300], **asp))
     db.session.flush()
     avg = db.session.execute(select(func.avg(Review.stars)).where(Review.worker_id == b.worker_id)).scalar()
     _lock_worker(b.worker_id).rating = round(float(avg), 2)

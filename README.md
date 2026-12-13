@@ -60,3 +60,25 @@ Other models in `app/ml.py`: Logistic Regression (GD) → chance a worker accept
 
 ## Deploy
 See **deploy/README.md** (AWS: RDS MySQL + EC2, or Elastic Beanstalk).
+
+## Matching, pricing, re-hire and fraud (v8)
+
+All of it runs inside the app on NumPy only. Models are trained offline and loaded from `app/ml_artifacts/*.json`.
+
+| Part | Where | What it does |
+|---|---|---|
+| Tree library | `app/regress.py`, `app/gbdt.py` | Decision Tree, Random Forest, Gradient Boosting, XGBoost-style and LightGBM-style boosting, written from scratch |
+| 7-step workflow | `app/mlpipe.py`, `app/mltasks.py` | collect, clean, select, train (all five families, tuned), evaluate on held-out rows, deploy as JSON, predict |
+| Matching | `app/dispatch.py` | pair features (distance, predicted arrival, traffic, same-society, fit, track record), stacked score 0-100, Hungarian assignment |
+| Dynamic pricing | `app/pricing.py` | demand vs supply, location heat, peak hour, trend -> fare multiplier (capped at 1.8x) |
+| Re-hire flow | `app/api.py` (`/api/rehire*`), `customer.js` | asks about earlier hires, learns the reason, never suggests a worker the customer let go |
+| Fraud | `app/fraud.py` | risk score 0-1; a separate policy (`allow` / `review` / `block`) decides; fails open |
+
+Commands:
+
+    flask --app wsgi train-ml            # full training of all four tasks (about 20 s)
+    flask --app wsgi train-ml --quick    # smoke run (overwrites artifacts with untuned models; rerun the full one after)
+    flask --app wsgi dispatch            # assign open requests (cron, every few minutes)
+    flask --app wsgi rebalance           # nudge idle workers where demand is high (cron, every 15 minutes)
+
+Training data is simulated until the app has logged enough real outcomes. Retrain once real bookings accumulate.

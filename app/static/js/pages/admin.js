@@ -19,7 +19,7 @@ export async function overview() {
           h("div", { class: "legend" }, [["var(--green)", "Verified", v.verified], ["var(--amber)", "Pending", v.pending], ["var(--red)", "Rejected", v.rejected], ["#dfe3f4", "Not requested", v.none]].map(([c, l, n]) => h("div", null, h("i", { style: `background:${c}` }), `${l}: `, h("b", null, n || 0))))))),
     h("div", { class: "grid g2" },
       h("section", { class: "card stack" }, h("h2", null, "Bookings by status"), Object.entries(d.bookings).map(([k, n]) => h("div", null, h("div", { class: "row sp" }, cap(k), h("b", null, n)), bar(n / tot * 100, k === "completed" ? "" : "pinkbar")))),
-      h("section", { class: "card stack" }, h("h2", null, "Worker segments (K-Means)"), d.segments.map((s) => h("div", null, h("div", { class: "row sp" }, `${s.name} · avg ${money(s.avg)}`, h("b", null, s.count)), bar(s.count / maxSeg * 100, "pinkbar"))))),
+      h("section", { class: "card stack" }, h("h2", null, "Worker segments"), d.segments.map((s) => h("div", null, h("div", { class: "row sp" }, `${s.name} · avg ${money(s.avg)}`, h("b", null, s.count)), bar(s.count / maxSeg * 100, "pinkbar"))))),
     h("div", { class: "grid g3" }, figure(money(d.gmv), "Paid out to workers", "wallet", "green"), figure(money(d.fees), "Platform fees earned", "spark", "pink"), figure(d.open_tickets, "Open tickets", "ticket", "amber")),
     h("section", { class: "card stack" }, h("h2", null, "Supply by skill"), d.skills.map((s) => h("div", { class: "row sp" }, `${SKILL_ICON[s.skill]} ${cap(s.skill)}`, h("span", null, `${s.n} workers · average ${money(s.avg)}`)))));
 }
@@ -54,4 +54,15 @@ export async function users() {
   let t; q.addEventListener("input", () => { clearTimeout(t); t = setTimeout(load, 250); });
   await load();
   return h("div", { class: "stack" }, h("h1", null, "Users"), q, list);
+}
+
+export async function risk({ refresh }) {
+  const { items } = await get("/admin/risk");
+  const mark = async (id, outcome) => { await post("/admin/risk/" + id, { outcome }); toast("Saved"); refresh(); };
+  return h("div", { class: "stack" }, h("h1", null, "Risk review"), h("p", { class: "muted" }, "Requests that looked unusual. Your decision helps future checks."),
+    items.length ? items.map((r) => h("div", { class: "card row sp" },
+      h("div", null, h("span", { class: "badge " + (r.action === "block" ? "bad" : "warn") }, r.action === "block" ? "Stopped" : "Needs a look"), " ", h("b", null, `${r.user} · risk ${r.score}/100`), h("br"),
+        h("small", { class: "muted" }, `${cap(r.kind)}${r.booking_id ? " · booking #" + r.booking_id : ""} · ${ago(r.at)}${r.signals ? " · " + r.signals.replaceAll("_", " ") : ""}`)),
+      r.outcome ? h("span", { class: "badge " + (r.outcome === "confirmed" ? "bad" : "ok") }, r.outcome === "confirmed" ? "Confirmed risky" : "Cleared")
+        : h("div", { class: "row" }, h("button", { class: "btn sm ghost", onClick: () => mark(r.id, "cleared") }, "Looks fine"), h("button", { class: "btn sm", onClick: () => mark(r.id, "confirmed") }, "Confirm risky")))) : h("div", { class: "card" }, empty("Nothing to review", "Unusual requests will show up here.")));
 }
