@@ -35,13 +35,13 @@ function mapView(list, center, radius, open) {
   const W = 640, H = 300, cx = W / 2, cy = H / 2, R = 118, scale = R / Math.max(radius, 1);
   const s = sv("svg", { class: "map", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `Map of ${list.length} workers within ${radius} km` });
   const bg = sv("g");
-  bg.innerHTML = `<rect width="${W}" height="${H}" fill="#e8edf8"/><path d="M0 238C110 200 190 270 320 232S520 190 640 224V300H0z" fill="#cfe0f5"/>
+  bg.innerHTML = `<rect width="${W}" height="${H}" fill="#f3ebe2"/><path d="M0 238C110 200 190 270 320 232S520 190 640 224V300H0z" fill="#cfe0f5"/>
     <ellipse cx="120" cy="70" rx="70" ry="34" fill="#d5ecd9"/><ellipse cx="540" cy="86" rx="58" ry="30" fill="#d5ecd9"/>
     <g stroke="#fff" stroke-width="8" stroke-linecap="round" fill="none"><path d="M0 120H640"/><path d="M0 200L640 70"/><path d="M200 0V300"/><path d="M440 0L380 300"/></g>
     <g stroke="#f7f9ff" stroke-width="3" fill="none"><path d="M0 60H640M0 270H640M90 0V300M320 0V300M560 0V300"/></g>`;
   s.append(bg);
-  s.append(sv("circle", { cx, cy, r: R, fill: "rgba(255,46,147,.09)", stroke: "#ff2e93", "stroke-width": 2, "stroke-dasharray": "6 5" }));
-  const lbl = sv("text", { x: cx + R - 4, y: cy - 6, "text-anchor": "end", "font-size": 12, "font-weight": 600, fill: "#d1127a", "font-family": "Poppins,sans-serif" }); lbl.textContent = radius + " km";
+  s.append(sv("circle", { cx, cy, r: R, fill: "rgba(11,92,171,.09)", stroke: "#8b5a36", "stroke-width": 2, "stroke-dasharray": "6 5" }));
+  const lbl = sv("text", { x: cx + R - 4, y: cy - 6, "text-anchor": "end", "font-size": 12, "font-weight": 600, fill: "#8b5a36", "font-family": "Poppins,sans-serif" }); lbl.textContent = radius + " km";
   s.append(lbl);
   const kx = 111.32 * Math.cos((center.lat * Math.PI) / 180);
   list.forEach((w) => {
@@ -49,12 +49,12 @@ function mapView(list, center, radius, open) {
     const x = cx + (w.lng - center.lng) * kx * scale, y = cy - (w.lat - center.lat) * 110.57 * scale;
     if (x < 14 || x > W - 14 || y < 30 || y > H - 6) return;
     const g = sv("g", { class: "pin", transform: `translate(${x.toFixed(1)} ${y.toFixed(1)})`, tabindex: 0, role: "button", "aria-label": `${w.name}, ${w.distance_km} km away` });
-    g.append(sv("path", { d: "M0 0c-8-11-13-16-13-23a13 13 0 0 1 26 0c0 7-5 12-13 23z", fill: "#ff2e93", stroke: "#fff", "stroke-width": 2 }), sv("circle", { cy: -23, r: 5, fill: "#fff" }));
+    g.append(sv("path", { d: "M0 0c-8-11-13-16-13-23a13 13 0 0 1 26 0c0 7-5 12-13 23z", fill: "#8b5a36", stroke: "#fff", "stroke-width": 2 }), sv("circle", { cy: -23, r: 5, fill: "#fff" }));
     const t = sv("title"); t.textContent = `${w.name} · ${w.distance_km} km · ${money(w.expected_salary)}`; g.append(t);
     g.addEventListener("click", () => open(w)); g.addEventListener("keydown", (e) => { if (e.key === "Enter") open(w); });
     s.append(g);
   });
-  const me = sv("g"); me.innerHTML = `<circle cx="${cx}" cy="${cy}" r="16" fill="#2f6bff" opacity=".22"/><circle cx="${cx}" cy="${cy}" r="8" fill="#2f6bff" stroke="#fff" stroke-width="3"/>`;
+  const me = sv("g"); me.innerHTML = `<circle cx="${cx}" cy="${cy}" r="16" fill="#8b5a36" opacity=".22"/><circle cx="${cx}" cy="${cy}" r="8" fill="#8b5a36" stroke="#fff" stroke-width="3"/>`;
   s.append(me);
   return s;
 }

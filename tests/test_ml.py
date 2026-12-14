@@ -168,6 +168,13 @@ def test_estimate_endpoint_shows_only_price_and_range(app):
     assert c.get("/api/estimate?experience=999&rating=99").status_code == 200              # clamped, not crashed
 
 
+def test_landing_page_has_no_dead_or_internal_links(app):
+    c = app.test_client()
+    js = c.get("/static/js/pages/landing.js").get_data(as_text=True)
+    for bad in ("#/architecture", "#/ml", "How it is built", "pricing AI", "with AI"):
+        assert bad not in js, bad
+
+
 def test_app_does_not_expose_how_it_is_built(app):
     c = app.test_client()
     for path in ("/api/ml/report", "/api/ml/salary-path", "/static/js/pages/architecture.js", "/static/js/pages/mllab.js"):

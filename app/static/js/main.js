@@ -17,7 +17,7 @@ const loaders = {
 const app = document.getElementById("app");
 let token = 0;
 
-try { const t = localStorage.getItem("hm-theme"); if (t) document.documentElement.dataset.theme = t; } catch { /* private mode */ }
+try { const t = localStorage.getItem("hm-theme2"); document.documentElement.dataset.theme = t || "light"; } catch { /* private mode */ }
 
 async function boot() {
   try { [S.meta, { user: S.user }] = await Promise.all([get("/meta"), get("/auth/me")]); }
@@ -42,7 +42,7 @@ function shell(content, current) {
   const bell = h("button", { class: "ib", "aria-label": "Notifications", onClick: () => togglePanel(bell, dot) }, icon("bell"), dot);
   const theme = h("button", { class: "ib", "aria-label": "Toggle light or dark mode", onClick: () => {
     const d = document.documentElement, next = (d.dataset.theme || "dark") === "dark" ? "light" : "dark";
-    d.dataset.theme = next; try { localStorage.setItem("hm-theme", next); } catch { /* ignore */ }
+    d.dataset.theme = next; try { localStorage.setItem("hm-theme2", next); } catch { /* ignore */ }
   } }, icon("moon"));
   const out = h("button", { class: "ib", "aria-label": "Log out", title: "Log out", onClick: async () => { await post("/auth/logout"); S.user = null; location.hash = ""; route(); } }, icon("out"));
   refreshDot(dot);

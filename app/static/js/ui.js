@@ -45,7 +45,7 @@ export function icon(name) {
 export const brandGlyph = () => {
   const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   s.setAttribute("viewBox", "0 0 32 32"); s.setAttribute("aria-hidden", "true");
-  s.innerHTML = '<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff2e93"/><stop offset="1" stop-color="#7c5cff"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#bg)"/><path d="M7 16 16 8l9 8v9h-6v-6h-6v6H7z" fill="#fff"/><path d="M16 15.200c-1.400-1.600-3.600-.300-2.600 1.400.5.900 2.600 2.300 2.600 2.300s2.100-1.400 2.600-2.300c1-1.700-1.200-3-2.600-1.400z" fill="#ff2e93"/>';
+  s.innerHTML = '<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b5a36"/><stop offset="1" stop-color="#b98052"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#bg)"/><path d="M7 16 16 8l9 8v9h-6v-6h-6v6H7z" fill="#fff"/><path d="M16 15.200c-1.400-1.600-3.600-.300-2.600 1.400.5.900 2.600 2.300 2.600 2.300s2.100-1.400 2.600-2.300c1-1.700-1.200-3-2.600-1.400z" fill="#8b5a36"/>';
   return s;
 };
 
@@ -99,13 +99,13 @@ export function figure(v, label, ic, tone = "pink") {
   return h("div", { class: "card stat" }, ic ? h("div", { class: "ico " + tone }, ic.length > 2 ? icon(ic) : ic) : null,
     h("div", { class: "figure" }, v, h("small", { class: "muted" }, label)));
 }
-const GRAD = [["#ff2e93", "#7c5cff"], ["#2f6bff", "#18c8c8"], ["#f5a524", "#ff4f7b"], ["#17a673", "#2f6bff"], ["#7c5cff", "#ff6bb5"], ["#ff6b3d", "#ffb02e"]];
+const GRAD = [["#a0693f", "#c99467"], ["#8b5a36", "#b98052"], ["#7a4c2c", "#a8703f"], ["#a8703f", "#d79a6b"], ["#96623a", "#c9966f"], ["#5a3219", "#8b5a36"]];
 export function avatar(name, id = 0, cls = "") {
   const g = GRAD[Math.abs(Number(id) || 0) % GRAD.length];
   return h("div", { class: "avatar " + cls, style: `--a1:${g[0]};--a2:${g[1]}`, "aria-hidden": "true" }, initials(name));
 }
 export function greeting() { const hr = new Date().getHours(); return hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Good evening"; }
-export const SKILL_TINT = { maid: "#ffe3f1", cook: "#fff0d1", cleaner: "#e3ecff", babysitter: "#ebe6ff", driver: "#d9f5ea" };
+export const SKILL_TINT = { maid: "#f6ebe0", cook: "#fff0d1", cleaner: "#f6ebe0", babysitter: "#fbf4ec", driver: "#f6e6d6" };
 export const SKILL_NAME = { maid: "Maid", cook: "Cook", cleaner: "Cleaner", babysitter: "Babysitter", driver: "Driver" };
 export const SKILL_SUB = { maid: "Home cleaning and housework", cook: "Daily meals and kitchen help", cleaner: "Deep cleaning services", babysitter: "Child care and school help", driver: "Safe city driving" };
 export function bar(pct, cls = "") { return h("div", { class: "bar " + cls }, h("i", { style: `width:${Math.max(2, Math.min(100, pct))}%` })); }

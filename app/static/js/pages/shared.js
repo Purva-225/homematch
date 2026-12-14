@@ -47,7 +47,7 @@ export function workerRow(w, { offer, onOpen, onFav, from } = {}) {
       h("div", { class: "meta" }, h("span", { class: "badge" }, w.rating ? `★ ${w.rating.toFixed(1)}` : "New"), w.jobs_done ? h("span", { class: "badge" }, `${w.jobs_done} jobs`) : null,
         w.distance_km != null ? h("span", { class: "badge" }, `${w.distance_km} km away`) : null, w.eta_min ? h("span", { class: "badge" }, `~${w.eta_min} min to reach you`) : null, h("span", { class: "badge" }, cap(w.shift)),
         w.queue ? h("span", { class: "badge warn" }, `${w.queue} waiting`) : h("span", { class: "badge ok" }, "No queue")),
-      w.why?.length ? h("div", { class: "why" }, "✓ " + w.why.join(" · ")) : null),
+      w.why?.length ? h("div", { class: "whyline" }, "✓ " + w.why.join(" · ")) : null),
     h("div", { class: "wside" },
       h("div", { class: "price" }, money(w.expected_salary), h("small", null, " / month")),
       w.accept_prob != null ? h("div", { class: "chance" }, `Chance of yes at ${money(offer)}: ${Math.round(w.accept_prob * 100)}%`, bar(w.accept_prob * 100, w.accept_prob < .35 ? "clay" : w.accept_prob < .6 ? "gold" : "")) : null,

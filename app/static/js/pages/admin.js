@@ -16,7 +16,7 @@ export async function overview() {
         return h("div", { class: "act" }, h("div", { class: "ico " + tone, style: "display:grid;place-items:center" }, icon(ic)), h("div", { class: "grow" }, h("b", null, e.text), h("br"), h("small", { class: "muted" }, e.sub)), h("small", { class: "muted" }, ago(e.at))); }) : empty("No activity yet", "")),
       h("section", { class: "card" }, h("h2", null, "Verification status"),
         h("div", { class: "row", style: "gap:1.5rem;margin-top:.8rem" }, donut,
-          h("div", { class: "legend" }, [["var(--green)", "Verified", v.verified], ["var(--amber)", "Pending", v.pending], ["var(--red)", "Rejected", v.rejected], ["#dfe3f4", "Not requested", v.none]].map(([c, l, n]) => h("div", null, h("i", { style: `background:${c}` }), `${l}: `, h("b", null, n || 0))))))),
+          h("div", { class: "legend" }, [["var(--green)", "Verified", v.verified], ["var(--amber)", "Pending", v.pending], ["var(--red)", "Rejected", v.rejected], ["#eadccd", "Not requested", v.none]].map(([c, l, n]) => h("div", null, h("i", { style: `background:${c}` }), `${l}: `, h("b", null, n || 0))))))),
     h("div", { class: "grid g2" },
       h("section", { class: "card stack" }, h("h2", null, "Bookings by status"), Object.entries(d.bookings).map(([k, n]) => h("div", null, h("div", { class: "row sp" }, cap(k), h("b", null, n)), bar(n / tot * 100, k === "completed" ? "" : "pinkbar")))),
       h("section", { class: "card stack" }, h("h2", null, "Worker segments"), d.segments.map((s) => h("div", null, h("div", { class: "row sp" }, `${s.name} · avg ${money(s.avg)}`, h("b", null, s.count)), bar(s.count / maxSeg * 100, "pinkbar"))))),
