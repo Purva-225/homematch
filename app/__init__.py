@@ -166,7 +166,14 @@ def init_db(app):
 
 
 NEW_COLUMNS = {
-    "bookings": [("end_reason", "VARCHAR(20)"), ("end_note", "VARCHAR(200)"), ("ended_from", "VARCHAR(12)"), ("ended_at", "DATETIME")],
+    "users": [("society", "VARCHAR(80) DEFAULT ''"), ("address", "VARCHAR(200) DEFAULT ''"), ("dob", "DATE")],
+    "worker_profiles": [("job_type", "VARCHAR(8) DEFAULT 'full'"), ("current_salary", "INTEGER DEFAULT 0"), ("work_areas", "VARCHAR(200) DEFAULT ''"),
+                        ("max_km", "INTEGER DEFAULT 10"), ("prev_same_society", "INTEGER DEFAULT 0"), ("left_reason", "VARCHAR(12) DEFAULT ''"),
+                        ("left_issue", "INTEGER DEFAULT 0"), ("left_note", "VARCHAR(200) DEFAULT ''"), ("limits", "VARCHAR(120) DEFAULT ''"),
+                        ("houses_in_society", "INTEGER DEFAULT 0"), ("max_houses_day", "INTEGER DEFAULT 5"), ("open_to_more", "INTEGER DEFAULT 1"),
+                        ("skills_extra", "VARCHAR(200) DEFAULT ''"), ("docs", "VARCHAR(120) DEFAULT ''"), ("resume_public", "INTEGER DEFAULT 0")],
+    "bookings": [("hire_type", "VARCHAR(10) DEFAULT 'full'"), ("hours", "INTEGER DEFAULT 0"), ("needs", "VARCHAR(120) DEFAULT ''"),
+                 ("end_reason", "VARCHAR(20)"), ("end_note", "VARCHAR(200)"), ("ended_from", "VARCHAR(12)"), ("ended_at", "DATETIME")],
     "reviews": [("punctuality", "INTEGER"), ("quality", "INTEGER"), ("behaviour", "INTEGER")],
 }
 

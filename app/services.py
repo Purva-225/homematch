@@ -134,7 +134,10 @@ def create_booking(cust, data):
             log_event("booking.blocked", customer=cust.id, worker=wid)
             raise Conflict("We could not complete this request. Please contact support if you think this is a mistake.", 403)
         b = Booking(customer_id=cust.id, worker_id=wid, skill=wp.skill, shift=shift, start_date=start,
-                    offered_salary=salary, note=(data.get("note") or "")[:300], status="requested")
+                    offered_salary=salary, note=(data.get("note") or "")[:300], status="requested",
+                    hire_type=data.get("hire_type") if data.get("hire_type") in ("full", "half", "ondemand") else "full",
+                    hours=max(0, min(int(data.get("hours") or 0), 24)),
+                    needs=",".join(x for x in (data.get("needs") or []) if x in ("dust", "chemicals", "smoke", "heavy", "standing", "stairs", "pets")))
         _set_keys(b)
         db.session.add(b)
         db.session.flush()

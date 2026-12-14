@@ -25,6 +25,9 @@ class User(db.Model):
     lat = db.Column(db.Float, default=0.0)
     lng = db.Column(db.Float, default=0.0)
     active = db.Column(db.Boolean, default=True)
+    society = db.Column(db.String(80), default="")                    # apartment / housing society (optional)
+    address = db.Column(db.String(200), default="")
+    dob = db.Column(db.Date)                                          # workers only; the public sees age, never the date
     created_at = db.Column(db.DateTime, default=now)
     profile = db.relationship("WorkerProfile", uselist=False, back_populates="user")
 
@@ -43,6 +46,21 @@ class WorkerProfile(db.Model):
     available = db.Column(db.Boolean, default=True)
     bio = db.Column(db.String(300), default="")
     languages = db.Column(db.String(80), default="Hindi, Marathi")
+    job_type = db.Column(db.String(8), default="full")                 # full | part | livein
+    current_salary = db.Column(db.Integer, default=0)                  # what they earn now (private)
+    work_areas = db.Column(db.String(200), default="")                 # comma list; empty = anywhere in the city
+    max_km = db.Column(db.Integer, default=10)                         # how far they are willing to travel
+    prev_same_society = db.Column(db.Boolean, default=False)           # worked in the same apartment before (private)
+    left_reason = db.Column(db.String(12), default="")                 # why they left earlier work (private)
+    left_issue = db.Column(db.Boolean, default=False)
+    left_note = db.Column(db.String(200), default="")
+    limits = db.Column(db.String(120), default="")                     # work limits / allergies they chose to share (tags only)
+    houses_in_society = db.Column(db.Integer, default=0)               # homes they already serve in their apartment
+    max_houses_day = db.Column(db.Integer, default=5)
+    open_to_more = db.Column(db.Boolean, default=True)
+    skills_extra = db.Column(db.String(200), default="")
+    docs = db.Column(db.String(120), default="")                       # kinds of documents they can provide (no numbers stored)
+    resume_public = db.Column(db.Boolean, default=False)
     user = db.relationship("User", back_populates="profile")
 
 
@@ -65,6 +83,9 @@ class Booking(db.Model):
     end_note = db.Column(db.String(200), default="")
     ended_from = db.Column(db.String(12))                             # status it was in when ended: accepted | active | ...
     ended_at = db.Column(db.DateTime)
+    hire_type = db.Column(db.String(10), default="full")              # full | half | ondemand
+    hours = db.Column(db.Integer, default=0)                           # hours per day (0 = not stated)
+    needs = db.Column(db.String(120), default="")
     open_key = db.Column(db.String(40), unique=True)                  # "cust:worker" while status in OPEN
     slot_key = db.Column(db.String(40), unique=True)                  # "worker:shift" while status in HOLDING
     created_at = db.Column(db.DateTime, default=now)
@@ -210,3 +231,32 @@ class RiskEvent(db.Model):
     signals = db.Column(db.String(300), default="")
     outcome = db.Column(db.String(10))                                # confirmed | cleared (set by an admin; becomes training data)
     created_at = db.Column(db.DateTime, default=now, index=True)
+
+
+class Requirement(db.Model):
+    """A family says: I need a <skill> in my apartment. Workers who already serve that apartment hear about it."""
+    __tablename__ = "requirements"
+    id = db.Column(db.Integer, primary_key=True)
+    customer_id = db.Column(db.Integer, db.ForeignKey("users.id"), index=True, nullable=False)
+    skill = db.Column(db.String(20), nullable=False)
+    hire_type = db.Column(db.String(10), default="full")
+    hours = db.Column(db.Integer, default=0)
+    shift = db.Column(db.String(10), default="")
+    needs = db.Column(db.String(120), default="")
+    budget_min = db.Column(db.Integer, default=0)
+    budget_max = db.Column(db.Integer, default=0)
+    city = db.Column(db.String(40), nullable=False)
+    area = db.Column(db.String(60), default="")
+    society = db.Column(db.String(80), default="", index=True)
+    status = db.Column(db.String(8), default="open", index=True)      # open | closed
+    created_at = db.Column(db.DateTime, default=now)
+    customer = db.relationship("User", foreign_keys=[customer_id])
+
+
+class WorkDay(db.Model):
+    """One day on a worker's job calendar. Days with no row count as working days."""
+    __tablename__ = "work_days"
+    worker_id = db.Column(db.Integer, db.ForeignKey("users.id"), primary_key=True)
+    day = db.Column(db.Date, primary_key=True)
+    status = db.Column(db.String(4), default="work")                  # work | off
+    society = db.Column(db.String(80), default="")

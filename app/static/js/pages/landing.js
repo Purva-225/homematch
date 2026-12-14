@@ -111,7 +111,7 @@ function authDialog(mode, onAuth, startEmail = "") {
     const f = {};
     const cityS = select(Object.keys(S.meta.areas), "Pune"), areaS = select(S.meta.areas.Pune, "Kothrud");
     cityS.addEventListener("change", () => areaS.replaceChildren(...S.meta.areas[cityS.value].map((a) => h("option", { value: a }, a))));
-    const sk = select(S.meta.skills, "maid"), shift = select(S.meta.shifts, "fullday");
+    const sk = select(S.meta.skills, "maid"), shift = select(S.meta.shifts, "fullday"), jobT = select(Object.entries(S.meta.job_types), "full"), socI = h("input", { maxlength: 80, placeholder: "e.g. Skyline Heights" });
     const emailField = inp(f, "email", "Email", "email", { ac: "email", value: startEmail });
     const pwField = inp(f, "password", reg ? "Create a password" : "Password", "password", { ac: reg ? "new-password" : "current-password" });
     const rules = reg ? passwordRules(f.password, () => f.email.value) : null;
@@ -121,7 +121,7 @@ function authDialog(mode, onAuth, startEmail = "") {
       if (rules && !rules.ok()) { fail(new Error("Please meet every password rule below.")); return; }
       const body = Object.fromEntries(Object.entries(f).map(([k, v]) => [k, v.value]));
       try {
-        const r = reg ? await post("/auth/register", { ...body, role, city: cityS.value, area: areaS.value, skill: sk.value, shift: shift.value }) : await post("/auth/login", body);
+        const r = reg ? await post("/auth/register", { ...body, role, city: cityS.value, area: areaS.value, skill: sk.value, shift: shift.value, job_type: jobT.value, society: socI.value }) : await post("/auth/login", body);
         dlg.close(); toast(`Welcome, ${r.user.name.split(" ")[0]}!`); onAuth(r.user);
       } catch (x) { fail(x); if (!reg) fg.hidden = false; }
     } },
@@ -130,8 +130,9 @@ function authDialog(mode, onAuth, startEmail = "") {
       reg ? inp(f, "name", "Full name", "text", { ac: "name" }) : null,
       emailField, pwField, rules ? rules.el : null,
       fg,
-      reg ? inp(f, "phone", "Phone (shared only after a booking is active)", "tel", { ac: "tel", req: false }) : null,
+      reg ? inp(f, "phone", role === "worker" ? "Mobile number" : "Phone (shared only after a booking is active)", "tel", { ac: "tel", req: role === "worker" }) : null,
       reg ? h("div", { class: "fields" }, field("City", cityS), field("Area", areaS)) : null,
+      reg && role === "worker" ? h("div", { class: "fields" }, inp(f, "dob", "Date of birth", "date"), field("Job type", jobT), field("Apartment you live in (optional)", socI)) : null,
       reg && role === "worker" ? h("div", { class: "fields" }, field("Work", sk), field("Shift", shift), inp(f, "experience", "Years of experience", "number", { min: 0, max: 40, value: 1 }), inp(f, "expected_salary", "Expected salary per month (optional)", "number", { min: 1000, req: false })) : null,
       err, h("button", { class: "btn", type: "submit" }, reg ? "Create account" : "Log in"),
       social(),

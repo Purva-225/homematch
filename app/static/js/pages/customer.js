@@ -2,6 +2,7 @@ import { h, icon, field, select, modal, money, toast, cap, tilt, figure, empty, 
 import { get, post } from "../api.js";
 import { S } from "../state.js";
 import { assistantPanel, workerRow, openWorker } from "./shared.js";
+import { hireWizard } from "./hire.js";
 
 const SVGNS = "http://www.w3.org/2000/svg";
 const sv = (tag, attrs = {}, ...kids) => { const e = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); kids.forEach((c) => e.append(c)); return e; };
@@ -14,13 +15,14 @@ export async function home({ user }) {
   const sk = select(S.meta.skills.map((s) => [s, SKILL_NAME[s]]), skill0, { "aria-label": "Service" });
   const area = select([["", "Anywhere in " + user.city], ...S.meta.areas[user.city].map((a) => [a, a])], user.area, { "aria-label": "Area" });
   const go = (skill, extra = {}) => { store({ ...saved(), skill, city: user.city, area: area.value, ...extra }); location.hash = "#/find"; };
+  const wiz = (skill) => hireWizard(skill, { onGo: (s) => go(skill, { hire: s.hire, hours: s.hours, shift: s.shift, needs: s.needs, minsal: s.min_salary, maxsal: s.max_salary || 30000, budget: "" }) });
   const rec = h("div", { class: "wlist" }, skeleton(1));
   get(`/workers?skill=${skill0}&city=${encodeURIComponent(user.city)}`).then((r) => rec.replaceChildren(...(r.workers.slice(0, 3).map((w) => workerRow(w, { onOpen: (x) => openWorker(x.id).catch((e) => toast(e.message, true)) })) || []),
     ...(r.workers.length ? [] : [h("div", { class: "card" }, empty("No workers yet", "Try another service or area."))]))).catch((e) => rec.replaceChildren(empty("Could not load suggestions", e.message)));
   return h("div", { class: "stack" },
     h("div", null, h("h1", { style: "font-size:2.1rem;margin:0" }, `${greeting()}, ${user.name.split(" ")[0]}`), h("p", { class: "muted" }, `📍 ${user.area}, ${user.city} · What do you need help with today?`)),
-    h("form", { class: "searchbar", onSubmit: (e) => { e.preventDefault(); go(sk.value); } }, sk, area, h("button", { class: "btn", type: "submit" }, icon("search"), "Search")),
-    h("section", { class: "cats", "aria-label": "Services" }, S.meta.skills.map((s) => tilt(h("button", { class: "cat", onClick: () => go(s) }, h("i", { style: `--c:${SKILL_TINT[s]}` }, SKILL_ICON[s]), SKILL_NAME[s], h("small", null, SKILL_SUB[s])), { max: 14, shift: 5 }))),
+    h("form", { class: "searchbar", onSubmit: (e) => { e.preventDefault(); wiz(sk.value); } }, sk, area, h("button", { class: "btn", type: "submit" }, icon("search"), "Search")),
+    h("section", { class: "cats", "aria-label": "Services" }, S.meta.skills.map((s) => tilt(h("button", { class: "cat", onClick: () => wiz(s) }, h("i", { style: `--c:${SKILL_TINT[s]}` }, SKILL_ICON[s]), SKILL_NAME[s], h("small", null, SKILL_SUB[s])), { max: 14, shift: 5 }))),
     h("div", { class: "grid g3" }, figure(d.active, "Active bookings", "cal", "green"), figure(d.pending, "Waiting for a reply", "clock", "amber"), figure(money(d.held), "Held safely for you", "lock", "violet")),
     h("div", { class: "grid g2" },
       h("section", { class: "stack" }, h("div", { class: "row sp" }, h("h2", null, h("span", { class: "pink" }, "AI Match"), " for you"), h("a", { href: "#/find", style: "color:var(--page-ink)" }, "View all")), rec),
@@ -60,8 +62,8 @@ function mapView(list, center, radius, open) {
 }
 
 export async function find({ args, user }) {
-  const q = { skill: "maid", city: user.city, area: "", shift: "", budget: "", verified: false, sort: "match", dist: 20, exp: 0, maxsal: 30000, view: "map", ...saved() };
-  let all = [], center = { lat: 0, lng: 0 };
+  const q = { skill: "maid", city: user.city, area: "", shift: "", budget: "", verified: false, sort: "match", dist: 20, exp: 0, minsal: 0, maxsal: 30000, hire: "", hours: 0, needs: [], view: "map", ...saved() };
+  let all = [], center = { lat: 0, lng: 0 }, hiddenN = 0, groups = {};
   const REASONS = [["quality", "The quality of work was not good"], ["punctuality", "Often late or absent"], ["behaviour", "Behaviour or attitude"], ["trust", "A trust or safety concern"],
     ["price", "It was too expensive for me"], ["fit", "Their skills did not fit what I need"], ["no_longer_needed", "I no longer need help"], ["other", "Something else"]];
   let why = ""; const whyBox = h("div");
@@ -87,7 +89,7 @@ export async function find({ args, user }) {
     modal("Quick question", h("div", { class: "stack" }, h("p", null, `Did you book a worker earlier for the same job you are searching for (${SKILL_NAME[skill].toLowerCase()})?`)),
       [{ label: "No", cls: "ghost" }, { label: "Yes, I did", run: async () => { setTimeout(step2, 50); } }]);
   };
-  const results = h("div", { class: "wlist", "aria-live": "polite" }), count = h("p", { class: "muted", style: "margin:0" });
+  const pick = h("div"), results = h("div", { class: "wlist", "aria-live": "polite" }), count = h("p", { class: "muted", style: "margin:0" });
   const mapBox = h("div", { class: "card mapcard" }), hint = h("small", { class: "muted" });
   const open = (w) => openWorker(w.id, { offer: Number(q.budget) || null, shift: q.shift, from: center }).catch((e) => toast(e.message, true));
 
@@ -95,7 +97,13 @@ export async function find({ args, user }) {
     store(q);
     const rows = all.filter((w) => (w.distance_km ?? 0) <= q.dist && w.experience >= q.exp && w.expected_salary <= q.maxsal);
     count.textContent = `Showing ${rows.length} of ${all.length} ${SKILL_NAME[q.skill].toLowerCase()}${all.length === 1 ? "" : "s"} near ${q.area || q.city}`;
-    results.replaceChildren(...(rows.length ? rows.map((w) => workerRow(w, { offer: Number(q.budget) || null, onOpen: open, from: center })) : [h("div", { class: "card" }, empty("No match", "Try a wider distance, a higher salary limit or another area."))]));
+    let lastG = -1;
+    const cards = rows.flatMap((w) => { const head = q.sort === "match" && w.group !== lastG && (lastG = w.group, true) ? [h("h3", { class: "grouphead" }, groups[w.group] || "")] : []; return [...head, workerRow(w, { offer: Number(q.budget) || null, onOpen: open, from: center })]; });
+    results.replaceChildren(...(rows.length ? cards : [h("div", { class: "card" }, empty("No match", "Try a wider distance, a higher salary limit or another area."))]),
+      ...(hiddenN ? [h("p", { class: "muted" }, `${hiddenN} worker${hiddenN === 1 ? " is" : "s are"} not shown because they avoid some of the work you listed.`)] : []));
+    pick.replaceChildren(...(q.hire ? [h("div", { class: "card flat row sp" }, h("span", null, "Looking for: ", h("b", null, `${{ full: "Full time", half: "Half day", ondemand: "On demand" }[q.hire]}${q.hours ? ", " + q.hours + " hrs/day" : ""}`),
+      q.needs.length ? ` · work includes ${q.needs.map((k) => S.meta.needs[k].toLowerCase()).join(", ")}` : "", q.minsal || q.maxsal < 30000 ? ` · ${q.minsal ? money(q.minsal) : "any"} to ${q.maxsal < 30000 ? money(q.maxsal) : "any"}` : ""),
+      h("button", { class: "btn ghost sm", onClick: () => hireWizard(q.skill, { onGo: (s) => { Object.assign(q, { hire: s.hire, hours: s.hours, shift: s.shift || q.shift, needs: s.needs, minsal: s.min_salary, maxsal: s.max_salary || 30000 }); maxS.value = q.maxsal; lab(); load(); } }) }, "Change"))] : []));
     mapBox.hidden = q.view !== "map";
     if (q.view === "map") mapBox.replaceChildren(mapView(rows, center, q.dist, open));
   };
@@ -104,8 +112,9 @@ export async function find({ args, user }) {
     const my = ++ctl; store(q);
     results.replaceChildren(skeleton(2));
     get(`/estimate?skill=${q.skill}&city=${encodeURIComponent(q.city)}&experience=4&rating=4.2`).then((r) => { hint.textContent = `Typical ${q.skill} salary in ${q.city}: about ${money(r.salary)}`; }).catch(() => {});
-    const p = new URLSearchParams({ skill: q.skill, city: q.city, sort: q.sort, ...(q.area ? { area: q.area } : {}), ...(q.shift ? { shift: q.shift } : {}), ...(q.budget ? { budget: q.budget } : {}), ...(q.verified ? { verified: 1 } : {}), ...(why ? { reason: why } : {}) });
-    try { const r = await get("/workers?" + p); if (my !== ctl) return; all = r.workers; center = r.center; paint(); }
+    const p = new URLSearchParams({ skill: q.skill, city: q.city, sort: q.sort, ...(q.area ? { area: q.area } : {}), ...(q.shift ? { shift: q.shift } : {}), ...(q.budget ? { budget: q.budget } : {}), ...(q.verified ? { verified: 1 } : {}), ...(why ? { reason: why } : {}),
+      ...(q.hire ? { hire: q.hire } : {}), ...(q.needs?.length ? { needs: q.needs.join(",") } : {}), ...(q.minsal ? { min_salary: q.minsal } : {}), ...(q.maxsal < 30000 ? { max_salary: q.maxsal } : {}) });
+    try { const r = await get("/workers?" + p); if (my !== ctl) return; all = r.workers; center = r.center; hiddenN = r.hidden_by_limits || 0; groups = r.groups || {}; paint(); }
     catch (e) { results.replaceChildren(h("div", { class: "card" }, empty("Search failed", e.message))); }
   };
   const later = () => { clearTimeout(timer); timer = setTimeout(load, 250); };
@@ -121,11 +130,13 @@ export async function find({ args, user }) {
   area.addEventListener("change", () => { q.area = area.value; load(); });
   const distL = h("span"), salL = h("span");
   const dist = h("input", { type: "range", min: 1, max: 30, value: q.dist, "aria-label": "Maximum distance in km" });
-  const sal = h("input", { type: "range", min: 3000, max: 30000, step: 500, value: q.maxsal, "aria-label": "Maximum monthly salary" });
+  const sal = h("input", { type: "range", min: 3000, max: 30000, step: 500, value: q.maxsal, "aria-label": "Maximum monthly salary" }), maxS = sal;
   const lab = () => { distL.textContent = `Within ${q.dist} km`; salL.textContent = q.maxsal >= 30000 ? "No limit" : `Up to ${money(q.maxsal)}`; };
   lab();
   dist.addEventListener("input", () => { q.dist = Number(dist.value); lab(); paint(); });
-  sal.addEventListener("input", () => { q.maxsal = Number(sal.value); lab(); paint(); });
+  sal.addEventListener("input", () => { q.maxsal = Number(sal.value); lab(); later(); });
+  const minI = h("input", { type: "number", min: 0, step: 500, value: q.minsal || "", placeholder: "Lowest salary", "aria-label": "Lowest monthly salary" });
+  minI.addEventListener("input", () => { q.minsal = Number(minI.value) || 0; later(); });
   const budget = h("input", { type: "number", min: 0, step: 500, value: q.budget, placeholder: "e.g. 9000", "aria-label": "Your budget per month" });
   budget.addEventListener("input", () => { q.budget = budget.value; later(); });
   const shift = select([["", "Any shift"], ...S.meta.shifts.map((s) => [s, cap(s)])], q.shift);
@@ -140,7 +151,7 @@ export async function find({ args, user }) {
   const drawView = () => view.replaceChildren(h("button", { "aria-pressed": q.view === "map", onClick: () => { q.view = "map"; drawView(); paint(); } }, icon("map"), " Map"), h("button", { "aria-pressed": q.view === "list", onClick: () => { q.view = "list"; drawView(); paint(); } }, icon("list"), " List"));
   drawView();
   view.querySelectorAll("svg").forEach((s) => { s.style.cssText = "width:14px;height:14px;vertical-align:-2px"; });
-  const reset = () => { Object.assign(q, { skill: "maid", area: "", shift: "", budget: "", verified: false, sort: "match", dist: 20, exp: 0, maxsal: 30000 }); location.hash = "#/find"; store(q); window.dispatchEvent(new Event("hashchange")); };
+  const reset = () => { Object.assign(q, { skill: "maid", area: "", shift: "", budget: "", verified: false, sort: "match", dist: 20, exp: 0, minsal: 0, maxsal: 30000, hire: "", hours: 0, needs: [] }); location.hash = "#/find"; store(q); window.dispatchEvent(new Event("hashchange")); };
 
   const filters = h("aside", { class: "card filters", "aria-label": "Filters" },
     h("h3", null, "Filters", h("button", { class: "btn ghost sm", onClick: reset }, "Reset")),
@@ -148,14 +159,14 @@ export async function find({ args, user }) {
     h("div", { class: "grp" }, h("span", { class: "lbl" }, "Location"), city, area),
     h("div", { class: "grp" }, h("span", { class: "lbl" }, "Distance", distL), dist),
     h("div", { class: "grp" }, h("span", { class: "lbl" }, "Experience"), exps),
-    h("div", { class: "grp" }, h("span", { class: "lbl" }, "Salary limit", salL), sal, field("Your budget per month (for match and chance of yes)", budget), hint),
+    h("div", { class: "grp" }, h("span", { class: "lbl" }, "Price range", salL), field("From (₹ / month)", minI), sal, field("Your budget per month (for match and chance of yes)", budget), hint),
     h("div", { class: "grp" }, h("span", { class: "lbl" }, "Availability"), shift, h("label", { class: "toggle" }, h("span", { class: "sw" }, ver, h("span")), "Only ID-verified workers")));
 
   const view$ = h("div", { class: "stack" },
     h("div", { class: "row sp" }, h("h1", { class: "page-title" }, "Find Workers"),
       h("button", { class: "btn ghost sm", onClick: async () => { const r = await get("/favorites"); modal("Saved workers", h("div", { class: "wlist" }, r.workers.length ? r.workers.map((w) => workerRow(w, { onOpen: (x) => openWorker(x.id) })) : [empty("No saved workers yet", "Tap the heart on a worker to save them.")]), [], { wide: true }); } }, icon("heart"), "Saved")),
     h("div", { class: "find" }, filters,
-      h("section", { class: "stack" }, whyBox, h("div", { class: "row sp" }, count, h("div", { class: "row", style: "gap:.6rem" }, view, h("div", { style: "min-width:150px" }, sort))), mapBox, results)));
+      h("section", { class: "stack" }, whyBox, pick, h("div", { class: "row sp" }, count, h("div", { class: "row", style: "gap:.6rem" }, view, h("div", { style: "min-width:150px" }, sort))), mapBox, results)));
   load(); askRehire();
   const deep = Number(args[0]); if (deep) open({ id: deep });
   return view$;

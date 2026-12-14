@@ -19,7 +19,8 @@ from .observability import log_event
 from flask import g
 from .ml import models, knn_rank, kmeans_segments, coords, AREAS, SKILLS, km
 from . import dispatch, pricing
-from .models import MatchRequest, RiskEvent, REASONS
+from .models import MatchRequest, RiskEvent, REASONS, Requirement, WorkDay
+from . import domestic as dm
 
 api = Blueprint("api", __name__, url_prefix="/api")
 PHONE = re.compile(r"(\+?\d[\d\s\-]{8,}\d)")
@@ -90,16 +91,25 @@ def money(n):
 
 
 def s_user(u):
-    d = dict(id=u.id, role=u.role, name=u.name, email=u.email, phone=u.phone, city=u.city, area=u.area)
+    d = dict(id=u.id, role=u.role, name=u.name, email=u.email, phone=u.phone, city=u.city, area=u.area, society=u.society or "",
+             hm_id=dm.hm_id(u.role, u.id))
     if u.profile:
-        d["profile"] = s_profile(u.profile)
+        d["profile"] = s_profile(u.profile, own=u)
     return d
 
 
-def s_profile(p):
-    return dict(skill=p.skill, experience=p.experience, expected_salary=p.expected_salary, shift=p.shift,
-                rating=p.rating, jobs_done=p.jobs_done, verified=p.verified, available=p.available, bio=p.bio,
-                languages=p.languages)
+def s_profile(p, own=None):
+    d = dict(skill=p.skill, experience=p.experience, expected_salary=p.expected_salary, shift=p.shift,
+             rating=p.rating, jobs_done=p.jobs_done, verified=p.verified, available=p.available, bio=p.bio,
+             languages=p.languages, job_type=p.job_type or "full", work_areas=dm.csv(p.work_areas), max_km=p.max_km or 10,
+             limits=dm.pick(p.limits, dm.LIMITS), skills_extra=dm.csv(p.skills_extra), docs=dm.pick(p.docs, dm.DOC_KINDS),
+             houses_in_society=p.houses_in_society or 0, max_houses_day=p.max_houses_day or 5, open_to_more=bool(p.open_to_more),
+             resume_public=bool(p.resume_public))
+    if own is not None:                       # private to the worker (and our review team)
+        d.update(current_salary=p.current_salary or 0, prev_same_society=bool(p.prev_same_society), left_reason=p.left_reason or "",
+                 left_issue=bool(p.left_issue), left_note=p.left_note or "", dob=own.dob.isoformat() if own.dob else "",
+                 age=dm.age(own.dob), address=own.address or "")
+    return d
 
 
 def trust(p):
@@ -109,8 +119,8 @@ def trust(p):
 def s_worker(w, viewer=None, dist=None, score=None, offer=None, eta=None, why=None):
     p = w.profile
     q = sv.queue_length(w.id)
-    d = dict(id=w.id, name=w.name, city=w.city, area=w.area, **s_profile(p), trust=trust(p), queue=q,
-             distance_km=dist, match=score, eta_min=eta, why=why or [])
+    d = dict(id=w.id, name=w.name, city=w.city, area=w.area, society=w.society or "", age=dm.age(w.dob), hm_id=dm.hm_id("worker", w.id),
+             **s_profile(p), trust=trust(p), queue=q, distance_km=dist, match=score, eta_min=eta, why=why or [])
     if viewer and viewer.role in ("customer", "admin"):
         d["lat"], d["lng"] = round(w.lat, 3), round(w.lng, 3)      # approximate (area level), used for the map
     if offer and dist is not None:
@@ -131,8 +141,12 @@ def s_booking(b, viewer):
     return dict(id=b.id, status=b.status, status_note=b.status_note, skill=b.skill, shift=b.shift,
                 start_date=b.start_date.isoformat(), offered=b.offered_salary, counter=b.counter_salary,
                 final=b.final_salary, note=b.note, created_at=b.created_at.isoformat() + "Z",
-                other=dict(id=other.id, name=other.name, area=other.area, city=other.city,
-                           phone=other.phone if b.status in ("active", "completed") else None),
+                hire_type=b.hire_type or "full", hours=b.hours or 0, needs=dm.pick(b.needs, dm.NEEDS),
+                other=dict(id=other.id, name=other.name, area=other.area, city=other.city, society=other.society or "",
+                           phone=other.phone if b.status in ("active", "completed") else None,
+                           hm_id=dm.hm_id(other.role, other.id) if b.status in ("accepted", "active", "completed") else None,
+                           id_verified=(other.profile.verified == "verified") if other.profile else None,
+                           since=other.created_at.date().isoformat()),
                 queue_pos=sv.queue_position(b) if role == "worker" else None,
                 actions=acts, reviewed=reviewed,
                 payment=dict(amount=pay.amount, fee=pay.fee, status=pay.status) if pay else None,
@@ -144,7 +158,9 @@ def s_booking(b, viewer):
 def meta():
     return jsonify(areas={c: list(a) for c, a in AREAS.items()}, skills=SKILLS, shifts=["morning", "evening", "fullday"],
                    demo=False, oauth=[p for p in ("google", "facebook") if os.getenv(p.upper() + "_CLIENT_ID") and os.getenv(p.upper() + "_CLIENT_SECRET")],
-                   password_rules=[dict(id=i, label=l) for i, l in passwords.RULES])
+                   password_rules=[dict(id=i, label=l) for i, l in passwords.RULES],
+                   job_types=dm.JOB_TYPES, hire_types=dm.HIRE_TYPES, hire_hours=dm.HIRE_HOURS, limits=dm.LIMITS, needs=dm.NEEDS,
+                   support_email=current_app.config.get("ADMIN_EMAIL", ""), left_reasons=dm.LEFT_REASONS, doc_kinds=dm.DOC_KINDS, skill_extra=dm.SKILL_EXTRA)
 
 
 @api.get("/stats")
@@ -191,6 +207,8 @@ def register():
         return jsonify(error=passwords.message(bad), rules=bad), 400
     if db.session.scalar(select(User.id).where(User.email == email)):
         return jsonify(error="This email is already registered. Try logging in."), 409
+    if role == "worker" and len(re.sub(r"\D", "", d.get("phone") or "")) < 10:
+        return jsonify(error="Workers must enter a 10-digit mobile number."), 400
     city = d.get("city") if d.get("city") in AREAS else "Pune"
     area = d.get("area") if d.get("area") in AREAS[city] else next(iter(AREAS[city]))
     lat, lng = coords(city, area)
@@ -202,7 +220,15 @@ def register():
         sk = d.get("skill") if d.get("skill") in SKILLS else "maid"
         exp = max(0, min(int(d.get("experience") or 0), 40))
         sal = int(d.get("expected_salary") or models().fair_salary(sk, exp, 4.0, city))
-        db.session.add(WorkerProfile(user_id=u.id, skill=sk, experience=exp, expected_salary=sal,
+        if d.get("dob"):
+            try:
+                u.dob = dm.parse_dob(d["dob"])
+            except ValueError as e:
+                return jsonify(error=str(e)), 400
+        u.society = (d.get("society") or "").strip()[:80]
+        u.address = (d.get("address") or "").strip()[:200]
+        jt = d.get("job_type") if d.get("job_type") in dm.JOB_TYPES else "full"
+        db.session.add(WorkerProfile(user_id=u.id, skill=sk, experience=exp, expected_salary=sal, job_type=jt,
                                      shift=d.get("shift") if d.get("shift") in ("morning", "evening", "fullday") else "fullday",
                                      bio=(d.get("bio") or "")[:300]))
     db.session.commit()
@@ -347,6 +373,15 @@ def update_me(u):
         u.name = d["name"].strip()[:80]
     if "phone" in d:
         u.phone = re.sub(r"[^\d+]", "", d["phone"])[:15]
+    if "society" in d:
+        u.society = (d["society"] or "").strip()[:80]
+    if "address" in d:
+        u.address = (d["address"] or "").strip()[:200]
+    if d.get("dob") and u.role == "worker":
+        try:
+            u.dob = dm.parse_dob(d["dob"])
+        except ValueError as e:
+            return jsonify(error=str(e)), 400
     if d.get("city") in AREAS:
         u.city = d["city"]
         u.area = d.get("area") if d.get("area") in AREAS[u.city] else next(iter(AREAS[u.city]))
@@ -385,6 +420,9 @@ def search_workers(u):
     budget = int(a.get("budget") or 0)
     reason = a.get("reason") if a.get("reason") in REASONS else None
     sort = a.get("sort", "match")
+    hire = a.get("hire") if a.get("hire") in dm.HIRE_TYPES else ""
+    needs = dm.pick(a.get("needs", ""), dm.NEEDS)
+    lo, hi = int(a.get("min_salary") or 0), int(a.get("max_salary") or 0)
     if dispatch.ready():
         ranked, xy = dispatch.rank(u, skill, shift, city, area, budget, reason, verified=a.get("verified") == "1", available=a.get("available", "1") == "1",
                                    min_rating=float(a["min_rating"]) if a.get("min_rating") else None)
@@ -402,13 +440,31 @@ def search_workers(u):
         pool = [dict(id=w.id, skill=skill, lat=w.lat, lng=w.lng, expected_salary=w.profile.expected_salary,
                      rating=w.profile.rating or 3.5, experience=w.profile.experience, shift=w.profile.shift, obj=w) for w in rows]
         out = [s_worker(w["obj"], u, dist, score, budget or None) for score, dist, w in knn_rank(pool, skill, xy, budget, shift)]
+    hidden = 0
+    if needs or lo or hi:
+        keep = [w for w in out if not dm.conflicts(w["limits"], needs) and w["expected_salary"] >= lo and (not hi or w["expected_salary"] <= hi)]
+        hidden = sum(1 for w in out if dm.conflicts(w["limits"], needs))
+        out = keep
+    mine = (u.society or "").strip().lower() if u.role == "customer" else ""
+    target = area if area in AREAS[city] else (u.area if u.city == city else "")
+    for w in out:
+        same = bool(mine) and (w["society"] or "").strip().lower() == mine and w["city"] == city
+        w["same_society"] = same
+        w["willing"] = dm.willing(",".join(w["work_areas"]), target, w["distance_km"], w["max_km"])
+        w["hire_fit"] = dm.fits_hire(w["job_type"], hire)
+        w["group"] = dm.group_of(same, w["willing"])
+        if same:
+            w["why"] = ["Already works in your apartment"] + [x for x in w["why"] if x != "Already works in your neighbourhood"]
     if sort == "salary":
         out.sort(key=lambda x: x["expected_salary"])
     elif sort == "rating":
         out.sort(key=lambda x: -x["rating"])
     elif sort == "distance":
         out.sort(key=lambda x: x["distance_km"])
-    return jsonify(workers=out[:60], total=len(out), center=dict(lat=xy[0], lng=xy[1]))
+    if sort == "match":                       # same apartment first, then nearby, then far or outside their range
+        out.sort(key=lambda x: (x["group"], not x["hire_fit"]))
+    return jsonify(workers=out[:60], total=len(out), center=dict(lat=xy[0], lng=xy[1]), hidden_by_limits=hidden,
+                   groups={str(k): v for k, v in dm.GROUPS.items()})
 
 
 @api.get("/workers/<int:wid>")
@@ -513,9 +569,10 @@ def work_dash(u):
         d = s_booking(b, u)
         d["accept_note"] = _tie_note(b, u)
         out.append(d)
-    checks = [("Phone number", bool(u.phone)), ("Short bio", len(p.bio or "") > 15), ("Expected salary set", p.expected_salary > 0),
+    checks = [("Phone number", bool(u.phone)), ("Date of birth", bool(u.dob)), ("Address and apartment", bool(u.address and u.society)),
+              ("Areas you will work in", bool(p.work_areas)), ("Short bio", len(p.bio or "") > 15), ("Expected salary set", p.expected_salary > 0),
               ("ID verified", p.verified == "verified")]
-    return jsonify(profile=s_profile(p), trust=trust(p), requests=out, current=[s_booking(b, u) for b in cur],
+    return jsonify(profile=s_profile(p, own=u), trust=trust(p), requests=out, current=[s_booking(b, u) for b in cur],
                    checklist=[dict(label=l, done=d) for l, d in checks],
                    fair_salary=models().fair_for_profile(p, u))
 
@@ -542,8 +599,56 @@ def upd_profile(u):
         p.experience = max(0, min(int(d["experience"]), 40))
     if d.get("phone") is not None:
         u.phone = re.sub(r"[^\d+]", "", d["phone"])[:15]
+    err = _worker_details(u, p, d)
+    if err:
+        return jsonify(error=err), 400
     db.session.commit()
     return jsonify(user=s_user(u))
+
+
+def _clamp(v, lo, hi, default):
+    try:
+        return max(lo, min(int(v), hi))
+    except (TypeError, ValueError):
+        return default
+
+
+def _worker_details(u, p, d):
+    """The long 'My details' form. Everything is optional; unknown keys and values are ignored."""
+    if d.get("job_type") in dm.JOB_TYPES:
+        p.job_type = d["job_type"]
+    if d.get("skill") in SKILLS:
+        p.skill = d["skill"]
+    if "current_salary" in d:
+        p.current_salary = _clamp(d["current_salary"], 0, 200000, 0)
+    if "work_areas" in d:
+        p.work_areas = ",".join(x for x in dm.csv(",".join(d["work_areas"]) if isinstance(d["work_areas"], list) else d["work_areas"]) if x in AREAS.get(u.city, {}))[:200]
+    if "max_km" in d:
+        p.max_km = _clamp(d["max_km"], 1, 50, 10)
+    if "prev_same_society" in d:
+        p.prev_same_society = bool(d["prev_same_society"])
+    if d.get("left_reason") in dm.LEFT_REASONS or d.get("left_reason") == "":
+        p.left_reason = d.get("left_reason", p.left_reason)
+    if "left_issue" in d:
+        p.left_issue = bool(d["left_issue"])
+    if "left_note" in d:
+        p.left_note = (d["left_note"] or "")[:200]
+    if "limits" in d:
+        p.limits = ",".join(dm.pick(d["limits"], dm.LIMITS))
+    if "houses_in_society" in d:
+        p.houses_in_society = _clamp(d["houses_in_society"], 0, 30, 0)
+    if "max_houses_day" in d:
+        p.max_houses_day = _clamp(d["max_houses_day"], 1, 30, 5)
+    if "open_to_more" in d:
+        p.open_to_more = bool(d["open_to_more"])
+    if "skills_extra" in d:
+        vals = d["skills_extra"] if isinstance(d["skills_extra"], list) else dm.csv(d["skills_extra"])
+        p.skills_extra = ",".join(x for x in dict.fromkeys(str(v).strip()[:30] for v in vals) if x)[:200]
+    if "docs" in d:
+        p.docs = ",".join(dm.pick(d["docs"], dm.DOC_KINDS))
+    if "resume_public" in d:
+        p.resume_public = bool(d["resume_public"])
+    return None
 
 
 @api.post("/worker/availability")
@@ -569,8 +674,16 @@ def earnings(u):
     rows = db.session.execute(select(Payment, Booking).join(Booking).where(Booking.worker_id == u.id).order_by(Payment.id.desc())).all()
     rel = sum(p.amount - p.fee for p, _ in rows if p.status == "released")
     held = sum(p.amount - p.fee for p, _ in rows if p.status == "held")
-    return jsonify(wallet=rel, held=held, items=[dict(booking=b.id, customer=b.customer.name, amount=p.amount, fee=p.fee,
-                                                   net=p.amount - p.fee, status=p.status, at=p.created_at.date().isoformat()) for p, b in rows])
+    months = sorted({p.created_at.strftime("%Y-%m") for p, _ in rows} | {date.today().strftime("%Y-%m")}, reverse=True)
+    month = request.args.get("month") if request.args.get("month") in months else months[0]
+    inm = [(p, b) for p, b in rows if p.created_at.strftime("%Y-%m") == month]
+    row = lambda p, b: dict(booking=b.id, customer=b.customer.name, society=b.customer.society or "", amount=p.amount, fee=p.fee,
+                            net=p.amount - p.fee, status=p.status, at=p.created_at.date().isoformat())
+    return jsonify(wallet=rel, held=held, items=[row(p, b) for p, b in rows],
+                   months=months, month=month, month_total=sum(p.amount - p.fee for p, _ in inm if p.status != "refunded"),
+                   month_paid=sum(p.amount - p.fee for p, _ in inm if p.status == "released"),
+                   month_held=sum(p.amount - p.fee for p, _ in inm if p.status == "held"),
+                   month_items=[row(p, b) for p, b in inm])
 
 
 @api.get("/payments")
@@ -902,3 +1015,6 @@ def adm_risk_do(u, rid):
     r.outcome = out
     db.session.commit()
     return jsonify(ok=True)
+
+
+from . import api_domestic  # noqa: E402,F401  (registers the extra routes on this blueprint)

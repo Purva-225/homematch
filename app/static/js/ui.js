@@ -1,4 +1,5 @@
 import { S } from "./state.js";
+import { t } from "./i18n.js";
 export function h(tag, props, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(props || {})) {
@@ -6,12 +7,12 @@ export function h(tag, props, ...kids) {
     if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2).toLowerCase(), v);
     else if (k === "class") el.className = v;
     else if (k === "value" || k === "checked" || k === "disabled" || k === "selected") el[k] = v;
-    else el.setAttribute(k, v === true ? "" : v);
+    else el.setAttribute(k, v === true ? "" : (k === "placeholder" || k === "aria-label" || k === "title") ? t(String(v)) : v);
   }
   const add = (c) => {
     if (c == null || c === false) return;
     if (Array.isArray(c)) c.forEach(add);
-    else el.append(c.nodeType ? c : document.createTextNode(String(c)));
+    else el.append(c.nodeType ? c : document.createTextNode(t(String(c))));
   };
   kids.forEach(add);
   return el;
