@@ -4,6 +4,9 @@ import { S } from "../state.js";
 
 const REASONS = [["quality", "The quality of work was not good"], ["punctuality", "Often late or absent"], ["behaviour", "Behaviour or attitude"], ["trust", "A trust or safety concern"],
   ["price", "It was too expensive for me"], ["fit", "Their skills did not fit what I need"], ["no_longer_needed", "I no longer need help"], ["other", "Something else"]];
+export const PAY_LABEL = { created: "Payment pending", failed: "Payment failed", held: "Held safely", released: "Paid to worker", refunded: "Refunded", refund_due: "Refund in progress" };
+export const PAY_TONE = { created: "warn", failed: "bad", held: "warn", released: "ok", refunded: "info", refund_due: "info" };
+export const monthName = (ym) => new Date(ym + "-01T00:00:00").toLocaleDateString("en-IN", { month: "long", year: "numeric" });
 const STEPS = ["Requested", "Accepted", "Paid & active", "Completed"];
 const AT = { requested: 0, countered: 0, accepted: 1, active: 2, completed: 3 };
 
@@ -18,6 +21,12 @@ const ACTIONS = {
   report_issue: { label: "Report an issue", cls: "ghost", ask: "reason" },
   review: { label: "Leave a review", cls: "gold", ask: "review" },
 };
+
+/** Sends the browser to Razorpay's hosted checkout with the signed fields the server prepared. */
+function goToCheckout({ action, fields }) {
+  const f = h("form", { method: "POST", action, style: "display:none" }, Object.entries(fields).map(([k, v]) => h("input", { type: "hidden", name: k, value: v })));
+  document.body.append(f); f.submit();
+}
 
 function runAction(b, key, done) {
   const a = ACTIONS[key]; let extra = () => ({});
@@ -36,8 +45,13 @@ function runAction(b, key, done) {
     const asp = {}; const aspRow = (k, l) => { const s = select([["", "–"], [5, "Excellent"], [4, "Good"], [3, "Okay"], [2, "Poor"], [1, "Bad"]], ""); asp[k] = s; return field(l, s); };
     body = h("div", { class: "stack" }, row, h("div", { class: "fields" }, aspRow("punctuality", "On time"), aspRow("quality", "Quality of work"), aspRow("behaviour", "Behaviour")), t);
     extra = () => ({ stars: n, text: t.value, ...Object.fromEntries(Object.entries(asp).filter(([, s]) => s.value).map(([k, s]) => [k, Number(s.value)])) });
+  } else if (key === "pay" && S.meta.pay_mode === "razorpay") {
+    body = h("div", { class: "stack" }, h("p", { style: "margin:0" }, `You will go to Razorpay's secure page to pay ${money(b.final)}. When you finish, you come straight back to HomeMatch.`),
+      h("small", { class: "muted" }, "The money is held safely and goes to " + b.other.name + " only after you confirm the work is done."),
+      b.payment?.status === "failed" ? h("p", { class: "badge bad" }, "Last attempt failed" + (b.payment.failure ? ": " + b.payment.failure : "") + ". You were not charged.") : null);
   } else body = h("p", null, a.confirm(b));
-  modal(a.label, body, [{ label: a.label, cls: a.danger ? "clay" : "gold", run: async () => {
+  modal(a.label, body, [{ label: key === "pay" && S.meta.pay_mode === "razorpay" ? `Pay ${money(b.final)} securely` : a.label, cls: a.danger ? "clay" : "gold", run: async () => {
+    if (key === "pay" && S.meta.pay_mode === "razorpay") { goToCheckout(await post(`/bookings/${b.id}/pay/start`)); return false; }
     await post(`/bookings/${b.id}/action`, { action: key, ...extra() }); toast("Done"); done();
   } }]);
 }
@@ -62,7 +76,8 @@ export function bookingCard(b, done, { detail = false } = {}) {
       h("div", { class: "row sp" }, h("span", null, role === "customer" ? "Worker ID" : "Family ID", h("br"), h("b", { class: "mono" }, b.other.hm_id), b.other.id_verified ? h("span", { class: "badge ok", style: "margin-left:.4rem" }, "✔ ID verified") : role === "customer" ? h("span", { class: "badge warn", style: "margin-left:.4rem" }, "ID not verified yet") : null),
         h("span", null, "Your ID", h("br"), h("b", { class: "mono" }, S.user.hm_id)))) : null,
     b.note ? h("p", { class: "muted" }, "“" + b.note + "”") : null,
-    b.payment ? h("p", null, h("span", { class: "badge " + (b.payment.status === "held" ? "warn" : b.payment.status === "released" ? "ok" : "bad") }, "Payment " + b.payment.status), " ", money(b.payment.amount)) : null,
+    b.payment ? h("p", null, h("span", { class: "badge " + PAY_TONE[b.payment.status] }, PAY_LABEL[b.payment.status] || b.payment.status), " ", money(b.payment.amount), b.payment.period ? h("small", { class: "muted" }, " · salary for " + monthName(b.payment.period)) : null,
+      b.payment.status === "failed" && b.payment.failure ? h("small", { class: "muted", style: "display:block" }, b.payment.failure) : null) : null,
     b.other.phone ? h("p", null, "📞 ", h("a", { href: "tel:" + b.other.phone }, b.other.phone)) : null,
     b.status === "countered" && role === "customer" ? h("p", { class: "badge info" }, `${b.other.name} asks ${money(b.counter)}/month`) : null,
     h("div", { class: "row", style: "margin-top:.5rem" }, b.actions.map((k) => h("button", { class: "btn sm " + (ACTIONS[k].cls || ""), onClick: () => runAction(b, k, done) }, ACTIONS[k].label)),

@@ -3,6 +3,7 @@ import { get, post } from "../api.js";
 import { S } from "../state.js";
 import { assistantPanel, workerRow, openWorker } from "./shared.js";
 import { hireWizard } from "./hire.js";
+import { PAY_LABEL, PAY_TONE, monthName } from "./bookings.js";
 
 const SVGNS = "http://www.w3.org/2000/svg";
 const sv = (tag, attrs = {}, ...kids) => { const e = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); kids.forEach((c) => e.append(c)); return e; };
@@ -172,14 +173,35 @@ export async function find({ args, user }) {
   return view$;
 }
 
-export async function payments() {
+function payResult(id) {
+  const box = h("section", { class: "card payres stack" }, h("p", { class: "muted" }, "Checking your payment…"));
+  let tries = 0;
+  const draw = (r) => {
+    const ok = r.status === "held" || r.status === "released", bad = r.status === "failed", wait = r.status === "created";
+    box.replaceChildren(h("div", { class: "pr-ico " + (ok ? "ok" : bad ? "bad" : "wait") }, ok ? "✓" : bad ? "✕" : "…"),
+      h("h2", { style: "margin:0" }, ok ? "Payment successful" : bad ? "Payment failed" : wait ? "We could not confirm your payment yet" : "Payment " + r.status),
+      h("p", { class: "muted", style: "margin:0;max-width:34ch" }, ok ? `${money(r.amount)} for ${r.period ? monthName(r.period) : "this month"} is held safely. ${r.worker} is confirmed. You release it when the work is done.`
+        : bad ? (r.failure || "The bank did not accept the payment.") + " You were not charged. You can try again."
+        : wait ? "If money was deducted, it will be confirmed here shortly or returned to you. You can also check Bookings." : ""),
+      h("div", { class: "row", style: "justify-content:center" }, h("a", { class: "btn gold", href: "#/bookings/" + id }, ok ? "View booking" : "Try again"), h("a", { class: "btn ghost", href: "#/payments" }, "All payments")));
+  };
+  const poll = async () => {
+    try { const r = await get("/payments/status/" + id); if (r.status === "created" && ++tries < 6) { setTimeout(poll, 2000); return; } draw(r); }
+    catch (e) { box.replaceChildren(h("p", { class: "badge bad" }, e.message)); }
+  };
+  poll();
+  return box;
+}
+
+export async function payments({ args } = {}) {
+  if (args && args[0] === "result" && args[1]) return h("div", { class: "stack" }, h("h1", { class: "page-title" }, "Payment"), payResult(args[1]));
   const d = await get("/payments");
   return h("div", { class: "stack" }, h("h1", { class: "page-title" }, "Payments"),
     h("div", { class: "grid g3" }, figure(money(d.held), "Held safely, not yet paid out", "lock", "violet"), figure(money(d.released), "Paid to workers", "check", "green"), figure(d.items.length, "Payments", "wallet", "pink")),
     h("section", { class: "card" }, h("h2", null, "Ledger"),
       d.items.length ? h("div", { style: "overflow-x:auto" }, h("table", { class: "ledger" }, h("thead", null, h("tr", null, ["Date", "Worker", "Booking", "Amount", "Status"].map((t, i) => h("th", { class: i === 3 ? "r" : "" }, t)))),
         h("tbody", null, d.items.map((p) => h("tr", null, h("td", null, p.at), h("td", null, p.worker), h("td", null, h("a", { href: "#/bookings/" + p.booking }, "#" + p.booking)), h("td", { class: "r" }, money(p.amount)),
-          h("td", null, h("span", { class: "badge " + (p.status === "held" ? "warn" : p.status === "released" ? "ok" : "bad") }, p.status))))))) : empty("No payments yet", "When you pay for a booking it shows up here.")),
+          h("td", null, h("span", { class: "badge " + PAY_TONE[p.status] }, PAY_LABEL[p.status] || p.status))))))) : empty("No payments yet", "When you pay for a booking it shows up here.")),
     h("section", { class: "card" }, h("h2", null, "Where is my money?"),
       [["Is my payment safe?", "Yes. When you pay, the amount is held by HomeMatch (escrow). The worker only receives it after you confirm the work is done."],
        ["When does the worker get paid?", "Right after you tap “Confirm work done” on the booking. A 2% platform fee is deducted from the worker's side, never added to your bill."],

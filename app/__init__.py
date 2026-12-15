@@ -37,7 +37,7 @@ def create_app(config=None):
         r.headers["X-Content-Type-Options"] = "nosniff"
         r.headers["X-Frame-Options"] = "DENY"
         r.headers["Referrer-Policy"] = "same-origin"
-        r.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'"
+        r.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; form-action 'self' https://api.razorpay.com; frame-ancestors 'none'"
         if request.path.startswith("/api/"):
             r.headers["Cache-Control"] = "no-store"
         return r
@@ -146,10 +146,13 @@ def init_db(app):
     """Several gunicorn workers boot at once: a MySQL advisory lock makes exactly one of them create/seed."""
     with app.app_context():
         mysql = db.engine.dialect.name in ("mysql", "mariadb")
-        conn = db.engine.connect() if mysql else None
+        pg = db.engine.dialect.name == "postgresql"
+        conn = db.engine.connect() if (mysql or pg) else None
         try:
             if mysql:
                 conn.execute(text("SELECT GET_LOCK('homematch_init', 60)"))
+            if pg:
+                conn.execute(text("SELECT pg_advisory_lock(727201)"))
             db.create_all()
             if mysql:   # older databases have users.phone VARCHAR(20); encrypted values are longer
                 n = conn.execute(text("SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.columns WHERE table_schema=DATABASE() "
@@ -161,19 +164,22 @@ def init_db(app):
             seed(app)
         finally:
             if conn is not None:
-                conn.execute(text("SELECT RELEASE_LOCK('homematch_init')"))
+                conn.execute(text("SELECT RELEASE_LOCK('homematch_init')" if mysql else "SELECT pg_advisory_unlock(727201)"))
+                conn.commit() if pg else None
                 conn.close()
 
 
 NEW_COLUMNS = {
     "users": [("society", "VARCHAR(80) DEFAULT ''"), ("address", "VARCHAR(200) DEFAULT ''"), ("dob", "DATE")],
     "worker_profiles": [("job_type", "VARCHAR(8) DEFAULT 'full'"), ("current_salary", "INTEGER DEFAULT 0"), ("work_areas", "VARCHAR(200) DEFAULT ''"),
-                        ("max_km", "INTEGER DEFAULT 10"), ("prev_same_society", "INTEGER DEFAULT 0"), ("left_reason", "VARCHAR(12) DEFAULT ''"),
-                        ("left_issue", "INTEGER DEFAULT 0"), ("left_note", "VARCHAR(200) DEFAULT ''"), ("limits", "VARCHAR(120) DEFAULT ''"),
-                        ("houses_in_society", "INTEGER DEFAULT 0"), ("max_houses_day", "INTEGER DEFAULT 5"), ("open_to_more", "INTEGER DEFAULT 1"),
-                        ("skills_extra", "VARCHAR(200) DEFAULT ''"), ("docs", "VARCHAR(120) DEFAULT ''"), ("resume_public", "INTEGER DEFAULT 0")],
+                        ("max_km", "INTEGER DEFAULT 10"), ("prev_same_society", "BOOLEAN DEFAULT FALSE"), ("left_reason", "VARCHAR(12) DEFAULT ''"),
+                        ("left_issue", "BOOLEAN DEFAULT FALSE"), ("left_note", "VARCHAR(200) DEFAULT ''"), ("limits", "VARCHAR(120) DEFAULT ''"),
+                        ("houses_in_society", "INTEGER DEFAULT 0"), ("max_houses_day", "INTEGER DEFAULT 5"), ("open_to_more", "BOOLEAN DEFAULT TRUE"),
+                        ("upi_id", "VARCHAR(60) DEFAULT ''"), ("skills_extra", "VARCHAR(200) DEFAULT ''"), ("docs", "VARCHAR(120) DEFAULT ''"), ("resume_public", "BOOLEAN DEFAULT FALSE")],
     "bookings": [("hire_type", "VARCHAR(10) DEFAULT 'full'"), ("hours", "INTEGER DEFAULT 0"), ("needs", "VARCHAR(120) DEFAULT ''"),
                  ("end_reason", "VARCHAR(20)"), ("end_note", "VARCHAR(200)"), ("ended_from", "VARCHAR(12)"), ("ended_at", "DATETIME")],
+    "payments": [("provider", "VARCHAR(10) DEFAULT 'demo'"), ("period", "VARCHAR(7) DEFAULT ''"), ("order_id", "VARCHAR(40)"), ("rzp_payment_id", "VARCHAR(40)"),
+                 ("payee_id", "INTEGER"), ("attempts", "INTEGER DEFAULT 0"), ("failure", "VARCHAR(200) DEFAULT ''"), ("paid_at", "DATETIME")],
     "reviews": [("punctuality", "INTEGER"), ("quality", "INTEGER"), ("behaviour", "INTEGER")],
 }
 
@@ -189,4 +195,6 @@ def ensure_columns():
             have = {c["name"] for c in insp.get_columns(table)}
             for name, ddl in cols:
                 if name not in have:
+                    if conn.dialect.name == "postgresql":
+                        ddl = ddl.replace("DATETIME", "TIMESTAMP")
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))

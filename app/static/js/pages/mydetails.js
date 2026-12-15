@@ -29,6 +29,7 @@ export async function workerDetails({ user, refresh }) {
   const drawAreas = () => { areasPick = multi(Object.fromEntries(M.areas[city.value].map((a) => [a, a])), (city.value === me.city ? p.work_areas : [])); areasBox.replaceChildren(areasPick.el); };
   city.addEventListener("change", () => { area.replaceChildren(...M.areas[city.value].map((a) => h("option", { value: a }, a))); drawAreas(); loadSoc(); });
   area.addEventListener("change", loadSoc); drawAreas(); loadSoc();
+  const upi = h("input", { value: p.upi_id || "", maxlength: 60, placeholder: "name@bank", autocomplete: "off" });
   const km = h("input", { type: "range", min: 1, max: 30, value: p.max_km }), kmL = h("b", null, `${p.max_km} km`);
   km.addEventListener("input", () => { kmL.textContent = km.value + " km"; });
   const cur = h("input", { type: "number", min: 0, step: 500, value: p.current_salary || "", placeholder: "What you earn now (optional)" });
@@ -48,7 +49,7 @@ export async function workerDetails({ user, refresh }) {
   const save = async () => {
     try {
       await patch("/me", { name: name.value, phone: phone.value, dob: dob.value || undefined, city: city.value, area: area.value, society: soc.value, address: addr.value });
-      await patch("/worker/profile", { skill: skill.value, job_type: jobType.value, work_areas: areasPick.get(), max_km: km.value, current_salary: cur.value || 0, expected_salary: sal.value,
+      await patch("/worker/profile", { skill: skill.value, job_type: jobType.value, work_areas: areasPick.get(), max_km: km.value, current_salary: cur.value || 0, upi_id: upi.value, expected_salary: sal.value,
         experience: exp.value, shift: shift.value, languages: lang.value, bio: bio.value, skills_extra: extra.get(), prev_same_society: same.get(), left_reason: same.get() ? left.value : "",
         left_issue: same.get() && issue.get(), left_note: same.get() && issue.get() ? issueNote.value : "", limits: limits.get(), houses_in_society: houses.value, max_houses_day: maxh.value,
         open_to_more: more.get(), docs: docs.get(), resume_public: share.get() });
@@ -66,6 +67,7 @@ export async function workerDetails({ user, refresh }) {
       h("div", null, h("span", { class: "lbl" }, "Areas you are willing to work in (leave empty for anywhere in the city)"), areasBox),
       h("div", null, h("span", { class: "lbl" }, "How far will you travel? ", kmL), km),
       h("div", { class: "fields" }, field("Salary you expect (₹ / month)", sal), field("Your current salary (₹ / month, private)", cur), field("Experience (years)", exp))),
+    section("Salary payout", "Your monthly salary is paid to this UPI ID after the family confirms the work. Only our team sees it.", field("UPI ID", upi)),
     section("Skills", "Pick what you are good at.", extra.el, field("Languages you speak", lang), field("About you", bio)),
     section("Earlier work", "Private. Only you and our review team can see this.",
       h("div", null, h("span", { class: "lbl" }, "Did you work in the same apartment earlier?"), same.el), prevBox),

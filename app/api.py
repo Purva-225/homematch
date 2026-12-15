@@ -76,7 +76,7 @@ def _bad(e):
 
 @api.before_request
 def _csrf():
-    if request.headers.get("Authorization", "").startswith("Bearer ") or request.path == "/api/auth/token":
+    if request.headers.get("Authorization", "").startswith("Bearer ") or request.path in ("/api/auth/token", "/api/payments/razorpay/callback", "/api/payments/razorpay/webhook"):
         return None                      # token requests carry no cookie, so there is nothing for CSRF to abuse
     if request.method in ("POST", "PATCH", "DELETE", "PUT") and request.headers.get("X-HM") != "1":
         return jsonify(error="Bad request."), 400
@@ -106,7 +106,7 @@ def s_profile(p, own=None):
              houses_in_society=p.houses_in_society or 0, max_houses_day=p.max_houses_day or 5, open_to_more=bool(p.open_to_more),
              resume_public=bool(p.resume_public))
     if own is not None:                       # private to the worker (and our review team)
-        d.update(current_salary=p.current_salary or 0, prev_same_society=bool(p.prev_same_society), left_reason=p.left_reason or "",
+        d.update(upi_id=p.upi_id or "", current_salary=p.current_salary or 0, prev_same_society=bool(p.prev_same_society), left_reason=p.left_reason or "",
                  left_issue=bool(p.left_issue), left_note=p.left_note or "", dob=own.dob.isoformat() if own.dob else "",
                  age=dm.age(own.dob), address=own.address or "")
     return d
@@ -149,7 +149,7 @@ def s_booking(b, viewer):
                            since=other.created_at.date().isoformat()),
                 queue_pos=sv.queue_position(b) if role == "worker" else None,
                 actions=acts, reviewed=reviewed,
-                payment=dict(amount=pay.amount, fee=pay.fee, status=pay.status) if pay else None,
+                payment=dict(amount=pay.amount, fee=pay.fee, status=pay.status, failure=pay.failure or "", period=pay.period or "", provider=pay.provider) if pay else None,
                 cust_rating=None)
 
 
@@ -160,7 +160,12 @@ def meta():
                    demo=False, oauth=[p for p in ("google", "facebook") if os.getenv(p.upper() + "_CLIENT_ID") and os.getenv(p.upper() + "_CLIENT_SECRET")],
                    password_rules=[dict(id=i, label=l) for i, l in passwords.RULES],
                    job_types=dm.JOB_TYPES, hire_types=dm.HIRE_TYPES, hire_hours=dm.HIRE_HOURS, limits=dm.LIMITS, needs=dm.NEEDS,
-                   support_email=current_app.config.get("ADMIN_EMAIL", ""), left_reasons=dm.LEFT_REASONS, doc_kinds=dm.DOC_KINDS, skill_extra=dm.SKILL_EXTRA)
+                   support_email=current_app.config.get("ADMIN_EMAIL", ""), pay_mode=pay_mode(), left_reasons=dm.LEFT_REASONS, doc_kinds=dm.DOC_KINDS, skill_extra=dm.SKILL_EXTRA)
+
+
+def pay_mode():
+    from . import payments
+    return payments.mode()
 
 
 @api.get("/stats")
@@ -601,6 +606,7 @@ def upd_profile(u):
         u.phone = re.sub(r"[^\d+]", "", d["phone"])[:15]
     err = _worker_details(u, p, d)
     if err:
+        db.session.rollback()
         return jsonify(error=err), 400
     db.session.commit()
     return jsonify(user=s_user(u))
@@ -633,6 +639,11 @@ def _worker_details(u, p, d):
         p.left_issue = bool(d["left_issue"])
     if "left_note" in d:
         p.left_note = (d["left_note"] or "")[:200]
+    if "upi_id" in d:
+        v = (d["upi_id"] or "").strip()
+        if v and not re.match(r"^[A-Za-z0-9._\-]{2,40}@[A-Za-z]{2,20}$", v):
+            return "Enter a valid UPI ID like name@bank."
+        p.upi_id = v
     if "limits" in d:
         p.limits = ",".join(dm.pick(d["limits"], dm.LIMITS))
     if "houses_in_society" in d:
@@ -671,7 +682,7 @@ def verify_req(u):
 @api.get("/worker/earnings")
 @need("worker:manage")
 def earnings(u):
-    rows = db.session.execute(select(Payment, Booking).join(Booking).where(Booking.worker_id == u.id).order_by(Payment.id.desc())).all()
+    rows = db.session.execute(select(Payment, Booking).join(Booking).where(Booking.worker_id == u.id, Payment.status.in_(("held", "released", "refunded", "refund_due"))).order_by(Payment.id.desc())).all()
     rel = sum(p.amount - p.fee for p, _ in rows if p.status == "released")
     held = sum(p.amount - p.fee for p, _ in rows if p.status == "held")
     months = sorted({p.created_at.strftime("%Y-%m") for p, _ in rows} | {date.today().strftime("%Y-%m")}, reverse=True)
@@ -904,8 +915,11 @@ def adm_resolve(u, tid):
             b = sv._lock_booking(t.booking_id)
             pay = db.session.scalar(select(Payment).where(Payment.booking_id == b.id))
             if b.status == "disputed" and pay and pay.status == "held":
-                pay.status = "refunded" if outcome == "refund" else "released"
-                pay.settled_at = datetime.utcnow()
+                from . import payments
+                if outcome == "refund":
+                    payments.refund(pay, "admin", "dispute decision")
+                else:
+                    payments.release(pay, b, "admin")
                 b.status = "cancelled" if outcome == "refund" else "completed"
                 sv._set_keys(b)
                 sv.notify(b.customer_id, f"Support decision on booking #{b.id}: {outcome}.", f"#/bookings/{b.id}")
@@ -1017,4 +1031,4 @@ def adm_risk_do(u, rid):
     return jsonify(ok=True)
 
 
-from . import api_domestic  # noqa: E402,F401  (registers the extra routes on this blueprint)
+from . import api_domestic, api_pay  # noqa: E402,F401  (registers the extra routes on this blueprint)

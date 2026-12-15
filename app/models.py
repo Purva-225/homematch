@@ -61,6 +61,7 @@ class WorkerProfile(db.Model):
     skills_extra = db.Column(db.String(200), default="")
     docs = db.Column(db.String(120), default="")                       # kinds of documents they can provide (no numbers stored)
     resume_public = db.Column(db.Boolean, default=False)
+    upi_id = db.Column(db.String(60), default="")                      # where salary is paid out (private)
     user = db.relationship("User", back_populates="profile")
 
 
@@ -97,15 +98,51 @@ class Booking(db.Model):
 
 
 class Payment(db.Model):
+    """Money for one booking: the month's salary. created -> held -> released | refunded, or created -> failed (can be retried)."""
     __tablename__ = "payments"
     id = db.Column(db.Integer, primary_key=True)
     booking_id = db.Column(db.Integer, db.ForeignKey("bookings.id"), nullable=False, unique=True)
     amount = db.Column(db.Integer, nullable=False)
     fee = db.Column(db.Integer, nullable=False)
-    status = db.Column(db.String(10), default="held")                 # held | released | refunded
+    status = db.Column(db.String(14), default="held")                 # created | failed | held | released | refunded | refund_due
+    provider = db.Column(db.String(10), default="demo")               # demo | razorpay
+    period = db.Column(db.String(7), default="")                      # the month this salary is for, YYYY-MM
+    order_id = db.Column(db.String(40), unique=True)                  # Razorpay order
+    rzp_payment_id = db.Column(db.String(40), unique=True)            # Razorpay payment (set once the customer pays)
+    payee_id = db.Column(db.Integer, db.ForeignKey("users.id"))      # the worker who must receive it, fixed when the order is made
+    attempts = db.Column(db.Integer, default=0)
+    failure = db.Column(db.String(200), default="")
     created_at = db.Column(db.DateTime, default=now)
+    paid_at = db.Column(db.DateTime)
     settled_at = db.Column(db.DateTime)
-    booking = db.relationship("Booking")
+
+
+class PaymentEvent(db.Model):
+    """Append-only log of everything that happened to a payment (checkout, return link, webhook). Used for audit and for ignoring repeats."""
+    __tablename__ = "payment_events"
+    id = db.Column(db.Integer, primary_key=True)
+    payment_id = db.Column(db.Integer, db.ForeignKey("payments.id"), index=True)
+    source = db.Column(db.String(10), nullable=False)               # start | return | webhook | system | admin
+    kind = db.Column(db.String(40), nullable=False)
+    event_id = db.Column(db.String(80), unique=True)                  # Razorpay's event id: the same webhook is never applied twice
+    old_status = db.Column(db.String(14))
+    new_status = db.Column(db.String(14))
+    detail = db.Column(db.String(300), default="")
+    created_at = db.Column(db.DateTime, default=now)
+
+
+class Payout(db.Model):
+    """What the worker is owed for a released payment. One row per payment, so a salary can never be paid out twice."""
+    __tablename__ = "payouts"
+    id = db.Column(db.Integer, primary_key=True)
+    payment_id = db.Column(db.Integer, db.ForeignKey("payments.id"), nullable=False, unique=True)
+    worker_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    booking_id = db.Column(db.Integer, db.ForeignKey("bookings.id"), nullable=False)
+    period = db.Column(db.String(7), default="")
+    amount = db.Column(db.Integer, nullable=False)                    # after the platform fee
+    upi_id = db.Column(db.String(60), default="")                     # worker's payout address at that time
+    status = db.Column(db.String(10), default="credited")             # credited to the wallet; bank/UPI transfer is a separate step
+    created_at = db.Column(db.DateTime, default=now)
 
 
 class Review(db.Model):

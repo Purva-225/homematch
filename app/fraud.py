@@ -26,7 +26,7 @@ def features(customer, worker_user, offered, fair, now=None):
     wp = worker_user.profile
     pay_fail = db.session.scalar(select(func.count()).select_from(Ticket).where(Ticket.user_id == customer.id, Ticket.kind == "payment", Ticket.created_at >= d7)) or 0
     flags = db.session.scalar(select(func.count()).select_from(RiskEvent).where(RiskEvent.user_id == customer.id, RiskEvent.outcome == "confirmed")) or 0
-    paid_before = db.session.scalar(select(func.count()).select_from(Payment).join(Booking).where(Booking.customer_id == customer.id)) or 0
+    paid_before = db.session.scalar(select(func.count()).select_from(Payment).join(Booking).where(Booking.customer_id == customer.id, Payment.status.in_(("held", "released", "refunded")))) or 0
     on_worker = db.session.scalar(select(func.count()).select_from(Booking).where(Booking.worker_id == worker_user.id, Booking.created_at >= d1)) or 0
     return dict(
         amount_ratio=offered / max(fair, 1), account_age_days=(now - customer.created_at).days, bookings_24h=cnt(Booking.created_at >= d1),

@@ -446,3 +446,8 @@ h2.titled::after{content:none}
 .lang b{font-size:1.05rem}.lang small{color:var(--ink2)}.lang:hover{border-color:var(--pink)}
 .lang[aria-checked=true]{border-color:var(--pink);background:var(--pink-soft)}.lang .tick{position:absolute;right:.9rem;top:.8rem;color:var(--pink-ink);font-weight:800}
 @media(max-width:420px){.langs{grid-template-columns:1fr}}
+
+/* ---- payment result */
+.payres{max-width:520px;margin:2rem auto;text-align:center;justify-items:center;padding:2.2rem 1.6rem}
+.pr-ico{display:grid;place-items:center;width:76px;height:76px;border-radius:50%;font:700 2.2rem var(--font);color:#fff}
+.pr-ico.ok{background:#17a673}.pr-ico.bad{background:#c23035}.pr-ico.wait{background:var(--pink)}

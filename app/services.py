@@ -225,8 +225,9 @@ def _do_decline(b, user, d):
     b.status, b.status_note = "declined", (d.get("reason") or "")[:200]
     if was_hold:
         pay = db.session.execute(select(Payment).where(Payment.booking_id == b.id)).scalar_one_or_none()
-        if pay and pay.status == "held":
-            pay.status, pay.settled_at = "refunded", datetime.utcnow()
+        if pay and pay.status in ("held", "created"):
+            from . import payments
+            payments.refund(pay, "system", "worker declined")
     notify(b.customer_id, f"{b.worker.name} declined your request.", f"#/bookings/{b.id}")
 
 
@@ -237,8 +238,9 @@ def _do_accept_counter(b, user, d):
 
 def _do_cancel(b, user, d):
     pay = db.session.execute(select(Payment).where(Payment.booking_id == b.id)).scalar_one_or_none()
-    if pay and pay.status == "held":
-        pay.status, pay.settled_at = "refunded", datetime.utcnow()
+    if pay and pay.status in ("held", "created"):
+        from . import payments
+        payments.refund(pay, "system", "customer cancelled")
     code = d.get("reason_code") if d.get("reason_code") in REASONS else ("other" if d.get("reason") else None)
     b.ended_from, b.ended_at = b.status, datetime.utcnow()
     b.end_reason, b.end_note = code, (d.get("reason") or "")[:200]
@@ -247,16 +249,22 @@ def _do_cancel(b, user, d):
 
 
 def _do_pay(b, user, d):
+    from . import payments
+    if payments.mode() == "razorpay":
+        raise Conflict("Please pay from the secure payment page.", 400)
     amt = b.final_salary
     fee = round(amt * current_app.config["PLATFORM_FEE"])
-    db.session.add(Payment(booking_id=b.id, amount=amt, fee=fee, status="held"))
+    db.session.add(Payment(booking_id=b.id, amount=amt, fee=fee, status="held", provider="demo", period=b.start_date.strftime("%Y-%m"), payee_id=b.worker_id, paid_at=datetime.utcnow()))
     b.status = "active"
     notify(b.worker_id, f"₹{amt} is held safely for you. You can start on {b.start_date:%d %b}.", f"#/bookings/{b.id}")
 
 
 def _do_confirm_complete(b, user, d):
     pay = db.session.execute(select(Payment).where(Payment.booking_id == b.id)).scalar_one()
-    pay.status, pay.settled_at = "released", datetime.utcnow()
+    if pay.status != "held":
+        raise Conflict("The payment for this booking is not held.", 409)
+    from . import payments
+    payments.release(pay, b, "system")
     b.status = "completed"
     wp = _lock_worker(b.worker_id)
     wp.jobs_done += 1
